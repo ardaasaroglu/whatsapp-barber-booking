@@ -84,14 +84,14 @@ function PinScreen({ locale, shopName, onSuccess }: { locale: Locale; shopName: 
             setPin(e.target.value.replace(/\D/g, "").slice(0, 12));
             setError(null);
           }}
-          className="mt-2 h-16 w-full rounded-2xl border border-line bg-card px-5 text-center text-[28px] font-semibold tracking-[0.4em] outline-none focus:border-ink"
+          className="mt-2 h-16 w-full rounded-xl border border-line bg-card px-5 text-center text-[28px] font-medium tracking-[0.4em] outline-none focus:border-2 focus:border-primary"
         />
         {error && (
           <p role="alert" className="mt-3 text-[15px] font-medium text-danger">
             {error}
           </p>
         )}
-        <button disabled={busy || pin.length < 4} className="press mt-5 h-14 w-full rounded-2xl bg-ink text-[17px] font-semibold text-paper disabled:opacity-50">
+        <button disabled={busy || pin.length < 4} className="press mt-5 h-14 w-full rounded-full bg-primary text-[16px] font-medium text-on-primary disabled:opacity-40">
           {t.pinSubmit}
         </button>
       </form>

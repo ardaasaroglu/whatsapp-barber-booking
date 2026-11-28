@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOff, ChevronDown, ChevronRight, Lock, MessageCircle, Phone, Plus, Settings as SettingsIcon, X } from "lucide-react";
+import { CalendarOff, Check, ChevronDown, ChevronRight, Lock, MessageCircle, Phone, Plus, Settings as SettingsIcon, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { agendaItems } from "@/core/agenda";
 import { COPY, type Copy } from "@/core/copy";
@@ -88,6 +88,8 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
   const [sheet, setSheet] = useState<SheetState>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState(false);
+  const [topDate, setTopDate] = useState<string | null>(null);
+  const [scrolledDown, setScrolledDown] = useState(false);
   const requestRef = useRef(0);
   const loadedAt = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -240,16 +242,26 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
       { onSuccess: done },
     );
 
+  // The title follows the scroll, like a calendar: "Kasım" until December reaches the top.
+  const onListScroll = () => {
+    const list = listRef.current;
+    if (!list) return;
+    setScrolledDown(list.scrollTop > 2);
+    let current = view.days[0]?.date ?? view.today;
+    for (const section of list.querySelectorAll<HTMLElement>("[data-date]")) {
+      if (section.offsetTop - list.scrollTop > 24) break;
+      current = section.dataset.date ?? current;
+    }
+    setTopDate(current);
+  };
+
   return (
     <div className="barber-theme relative flex h-full flex-col overflow-hidden bg-paper text-ink">
-      <header className="shrink-0 bg-paper pt-[env(safe-area-inset-top)]">
-        <div className="flex items-center gap-1 py-3 pr-3 pl-5">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-medium text-muted">{shopName}</p>
-            <h1 className="truncate text-[24px] leading-8 font-semibold tracking-[-0.015em]">{copy.monthName(view.today)}</h1>
-          </div>
+      <header className={cx("shrink-0 border-b bg-paper pt-[env(safe-area-inset-top)] transition-colors", scrolledDown ? "border-line" : "border-transparent")}>
+        <div className="flex h-16 items-center gap-1 pr-2 pl-5">
+          <h1 className="min-w-0 flex-1 truncate text-[22px] font-medium tracking-[-0.01em]">{copy.monthName(topDate ?? view.today)}</h1>
           <button onClick={() => scrollToNow(true)} aria-label={t.goToToday} className="press grid h-12 w-12 place-items-center rounded-full">
-            <span className="grid h-7 w-7 place-items-center rounded-[7px] border-2 border-ink text-[12px] leading-none font-bold tabular-nums">
+            <span className="grid h-[26px] w-[26px] place-items-center rounded-[6px] border-[1.75px] border-ink text-[12px] leading-none font-semibold tabular-nums">
               {Number(view.today.slice(8, 10))}
             </span>
           </button>
@@ -259,21 +271,21 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
             aria-label={t.settings}
             className="press grid h-12 w-12 place-items-center rounded-full disabled:opacity-40"
           >
-            <SettingsIcon size={22} aria-hidden />
+            <SettingsIcon size={22} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
         {offline && (
-          <p role="status" className="bg-ink px-5 py-2 text-center text-[14px] font-medium text-paper">
+          <p role="status" className="bg-ink-soft px-5 py-2 text-center text-[14px] font-medium text-white">
             {savedAt ? t.offlineSaved(istanbulTime(new Date(savedAt))) : t.offline}
           </p>
         )}
       </header>
 
-      <div ref={listRef} className="relative flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-32">
+      <div ref={listRef} onScroll={onListScroll} className="relative flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-32">
         {view.days.map((day, index) => (
           <Fragment key={day.date}>
             {index > 0 && weekdayOf(day.date) === 1 && (
-              <p className="pt-5 pb-1 pl-[68px] text-[13px] font-semibold tracking-wide text-muted uppercase">
+              <p className="pt-6 pb-2 pl-[68px] text-[12px] font-medium tracking-[0.06em] text-muted uppercase">
                 {t.weekRange(copy.dayMonth(day.date), copy.dayMonth(addDays(day.date, 6)))}
               </p>
             )}
@@ -295,9 +307,9 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
         onClick={() => setSheet({ kind: "add", date: firstOpenDay, mode: "book" })}
         disabled={frozen}
         aria-label={t.fabLabel}
-        className="press absolute right-5 bottom-[calc(20px+env(safe-area-inset-bottom))] z-10 grid h-16 w-16 place-items-center rounded-[20px] bg-event text-on-event shadow-[0_12px_28px_-10px_rgb(0_0_0/0.55)] disabled:opacity-40"
+        className="press absolute right-4 bottom-[calc(16px+env(safe-area-inset-bottom))] z-10 grid h-14 w-14 place-items-center rounded-2xl bg-fab text-on-fab shadow-[0_4px_8px_3px_rgb(0_0_0/0.15),0_1px_3px_rgb(0_0_0/0.3)] disabled:opacity-40"
       >
-        <Plus size={30} strokeWidth={2.25} aria-hidden />
+        <Plus size={26} strokeWidth={2} aria-hidden />
       </button>
 
       <ToastView toast={toast} />
@@ -358,6 +370,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
       {sheet?.kind === "settings" && (
         <SettingsSheet
           copy={copy}
+          shopName={shopName}
           settings={view.settings}
           busy={frozen}
           onClose={closeSheet}
@@ -392,32 +405,32 @@ function DaySection({
   const visible = items.filter((i) => i.kind !== "now");
 
   return (
-    <section aria-label={copy.dayLong(day.date)} className="flex gap-3 py-3">
-      <button onClick={onDay} aria-label={copy.dayLong(day.date)} className="press flex w-14 shrink-0 flex-col items-center self-start pt-1">
-        <span className={cx("text-[12px] font-semibold tracking-wide uppercase", isToday ? "text-event" : "text-muted")}>
+    <section data-date={day.date} aria-label={copy.dayLong(day.date)} className="flex gap-3 py-2.5">
+      <button onClick={onDay} aria-label={copy.dayLong(day.date)} className="press flex w-14 shrink-0 flex-col items-center self-start pt-0.5">
+        <span className={cx("text-[12px] font-medium tracking-[0.06em] uppercase", isToday ? "text-primary" : "text-muted")}>
           {copy.weekdaysShort[weekdayOf(day.date)]}
         </span>
         <span
           className={cx(
-            "mt-1 grid h-11 w-11 place-items-center rounded-full text-[22px] leading-none font-medium tabular-nums",
-            isToday ? "bg-event text-on-event" : day.closed ? "text-muted" : "text-ink",
+            "mt-0.5 grid h-11 w-11 place-items-center rounded-full text-[24px] leading-none tabular-nums",
+            isToday ? "bg-primary font-medium text-on-primary" : day.closed ? "text-muted" : "text-ink",
           )}
         >
           {Number(day.date.slice(8, 10))}
         </span>
       </button>
 
-      <div className="flex min-w-0 flex-1 flex-col gap-2 pt-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-[3px]">
         {day.closed && (
-          <button onClick={onDay} className="press hatch flex min-h-[52px] items-center gap-2.5 rounded-xl border border-line px-4 text-left">
-            <CalendarOff size={17} className="shrink-0 text-muted" aria-hidden />
-            <span className="text-[15px] font-semibold text-muted">{day.closed === "WEEKLY" ? t.weeklyOffShort : t.closureShort}</span>
+          <button onClick={onDay} className="press flex min-h-11 items-center gap-2 rounded-[10px] px-3 text-left text-muted">
+            <CalendarOff size={16} strokeWidth={1.75} className="shrink-0" aria-hidden />
+            <span className="text-[15px]">{day.closed === "WEEKLY" ? t.weeklyOffShort : t.closureShort}</span>
           </button>
         )}
         {items.map((item) => {
           if (item.kind === "now") {
             return (
-              <div key={item.key} data-now aria-hidden className="relative my-1.5 h-[2px] rounded-full bg-now">
+              <div key={item.key} data-now aria-hidden className="relative my-1 ml-1.5 h-[2px] rounded-full bg-now">
                 <span className="absolute top-1/2 -left-1.5 h-3 w-3 -translate-y-1/2 rounded-full bg-now" />
               </div>
             );
@@ -431,21 +444,21 @@ function DaySection({
                 onClick={() => onBooking(item.slot)}
                 aria-label={`${item.from}, ${a.customerName}${fromWhatsApp ? `, ${t.whatsapp}` : ""}`}
                 className={cx(
-                  "press flex min-h-[60px] w-full flex-col justify-center rounded-xl bg-event px-4 py-2.5 text-left text-on-event",
-                  item.slot.isPast && "opacity-55",
+                  "press flex min-h-[58px] w-full items-center gap-3 rounded-[10px] bg-event py-2 pr-3 pl-4 text-left text-on-event",
+                  item.slot.isPast && "opacity-50",
                 )}
               >
-                <span className="w-full truncate text-[16px] leading-snug font-semibold">{a.customerName}</span>
-                <span className="mt-0.5 flex items-center gap-1.5 text-[14px] leading-snug tabular-nums">
-                  {item.from}-{item.to}
-                  {fromWhatsApp && (
-                    <>
-                      <span aria-hidden>·</span>
-                      <MessageCircle size={14} aria-hidden />
-                      {t.whatsapp}
-                    </>
-                  )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[16px] leading-snug font-medium">{a.customerName}</span>
+                  <span className="mt-0.5 block text-[14px] leading-snug tabular-nums">
+                    {item.from}-{item.to}
+                  </span>
                 </span>
+                {fromWhatsApp && (
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-on-event/15" aria-hidden>
+                    <MessageCircle size={16} strokeWidth={2} />
+                  </span>
+                )}
               </button>
             );
           }
@@ -455,11 +468,11 @@ function DaySection({
                 key={item.key}
                 onClick={() => onClosed(item.from, item.to, item.ids)}
                 disabled={item.isPast}
-                className={cx("press hatch flex min-h-[52px] w-full items-center gap-2.5 rounded-xl border border-line px-4 text-left", item.isPast && "opacity-55")}
+                className={cx("press flex min-h-[52px] w-full items-center gap-2.5 rounded-[10px] bg-fill px-4 text-left text-muted", item.isPast && "opacity-50")}
               >
-                <Lock size={16} className="shrink-0 text-muted" aria-hidden />
-                <span className="text-[15px] font-semibold text-muted">{t.blocked}</span>
-                <span className="text-[15px] font-semibold text-muted tabular-nums">
+                <Lock size={15} strokeWidth={2} className="shrink-0" aria-hidden />
+                <span className="text-[15px] font-medium">{t.blocked}</span>
+                <span className="text-[15px] tabular-nums">
                   {item.from}-{item.to}
                 </span>
               </button>
@@ -470,17 +483,16 @@ function DaySection({
               key={item.key}
               onClick={() => onFree(item.from)}
               disabled={frozen}
-              className="press flex min-h-[48px] w-full items-center gap-2 rounded-xl border border-dashed border-line px-4 text-left text-muted disabled:opacity-60"
+              className="press flex min-h-11 w-full items-center gap-2 rounded-[10px] px-3 text-left text-muted disabled:opacity-60"
             >
-              <Plus size={17} className="shrink-0" aria-hidden />
-              <span className="text-[15px]">{t.free}</span>
-              <span className="text-[15px] tabular-nums">
-                {item.from}-{item.to}
+              <Plus size={16} strokeWidth={2} className="shrink-0" aria-hidden />
+              <span className="text-[15px]">
+                {t.free} <span className="tabular-nums">{item.from}-{item.to}</span>
               </span>
             </button>
           );
         })}
-        {!day.closed && visible.length === 0 && <p className="py-3 text-[15px] text-muted">{t.noFreeTimes}</p>}
+        {!day.closed && visible.length === 0 && <p className="flex min-h-11 items-center px-3 text-[15px] text-muted">{t.noFreeTimes}</p>}
       </div>
     </section>
   );
@@ -488,24 +500,24 @@ function DaySection({
 
 function ToastView({ toast }: { toast: Toast | null }) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(100px+env(safe-area-inset-bottom))] z-20 flex justify-center px-5" aria-live="polite">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(88px+env(safe-area-inset-bottom))] z-20 flex justify-center px-4" aria-live="polite">
       {toast && (
         <div
           key={toast.id}
           role="status"
           className={cx(
-            "pointer-events-auto flex w-full max-w-[440px] animate-toast-in items-center gap-3 rounded-2xl px-4 py-3 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.55)]",
+            "pointer-events-auto flex min-h-12 w-full max-w-[440px] animate-toast-in items-center gap-2 rounded-lg py-1.5 pr-1.5 pl-4 shadow-[0_4px_8px_3px_rgb(0_0_0/0.15),0_1px_3px_rgb(0_0_0/0.3)]",
             toast.tone === "error" ? "bg-danger text-on-danger" : "bg-ink-soft text-white",
           )}
         >
-          <p className="flex-1 text-[15px] leading-snug font-medium">{toast.text}</p>
+          <p className="flex-1 py-1.5 text-[14px] leading-snug">{toast.text}</p>
           {toast.action &&
             (toast.action.href ? (
-              <a href={toast.action.href} target="_blank" rel="noopener noreferrer" className="press inline-flex h-11 shrink-0 items-center rounded-xl bg-white px-3 text-[14px] font-semibold text-[#16120f]">
+              <a href={toast.action.href} target="_blank" rel="noopener noreferrer" className="press inline-flex h-11 shrink-0 items-center rounded-full px-3 text-[14px] font-medium text-[#a8c7fa]">
                 {toast.action.label}
               </a>
             ) : (
-              <button onClick={toast.action.onClick} className="press inline-flex h-11 shrink-0 items-center rounded-xl bg-white px-3 text-[14px] font-semibold text-[#16120f]">
+              <button onClick={toast.action.onClick} className="press inline-flex h-11 shrink-0 items-center rounded-full px-3 text-[14px] font-medium text-[#a8c7fa]">
                 {toast.action.label}
               </button>
             ))}
@@ -541,14 +553,14 @@ function Sheet({ title, dismissLabel, onClose, children }: { title: string; dism
         aria-labelledby={titleId}
         className="relative flex max-h-[92%] animate-sheet-in flex-col rounded-t-[28px] bg-card shadow-sheet"
       >
-        <div className="shrink-0 px-5 pt-2.5">
-          <div className="mx-auto h-1.5 w-10 rounded-full bg-line" aria-hidden />
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <h2 id={titleId} className="truncate text-[20px] font-semibold tracking-[-0.01em]">
+        <div className="shrink-0 px-5 pt-3">
+          <div className="mx-auto h-1 w-8 rounded-full bg-muted/40" aria-hidden />
+          <div className="mt-2.5 flex items-center justify-between gap-3">
+            <h2 id={titleId} className="truncate text-[20px] font-medium tracking-[-0.01em]">
               {title}
             </h2>
-            <button onClick={onClose} aria-label={dismissLabel} className="press -mr-2 grid h-12 w-12 shrink-0 place-items-center rounded-full">
-              <X size={22} aria-hidden />
+            <button onClick={onClose} aria-label={dismissLabel} className="press -mr-2.5 grid h-12 w-12 shrink-0 place-items-center rounded-full text-muted">
+              <X size={22} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
         </div>
@@ -560,14 +572,14 @@ function Sheet({ title, dismissLabel, onClose, children }: { title: string; dism
 
 function PrimaryButton({ children, disabled, type = "submit", onClick }: { children: ReactNode; disabled?: boolean; type?: "submit" | "button"; onClick?: () => void }) {
   return (
-    <button type={type} onClick={onClick} disabled={disabled} className="press mt-6 h-14 w-full rounded-2xl bg-ink text-[17px] font-semibold text-paper disabled:opacity-40">
+    <button type={type} onClick={onClick} disabled={disabled} className="press mt-6 h-14 w-full rounded-full bg-primary text-[16px] font-medium text-on-primary disabled:opacity-40">
       {children}
     </button>
   );
 }
 
 function SectionLabel({ children }: { children: ReactNode }) {
-  return <p className="mt-6 text-[13px] font-semibold tracking-wide text-muted uppercase first:mt-0">{children}</p>;
+  return <p className="mt-6 text-[14px] font-medium text-muted first:mt-0">{children}</p>;
 }
 
 interface AddInput {
@@ -630,8 +642,8 @@ function AddSheet({
   return (
     <Sheet title={t.newEntry} dismissLabel={t.dismiss} onClose={onClose}>
       <form onSubmit={submit}>
-        <div role="group" aria-label={t.newEntry} className="grid grid-cols-2 rounded-2xl bg-paper p-1">
-          {(["book", "close"] as const).map((m) => (
+        <div role="group" aria-label={t.newEntry} className="grid grid-cols-2 overflow-hidden rounded-full border border-line">
+          {(["book", "close"] as const).map((m, i) => (
             <button
               key={m}
               type="button"
@@ -641,8 +653,13 @@ function AddSheet({
                 setEnd(null);
                 setError(null);
               }}
-              className={cx("press h-11 rounded-xl text-[15px] font-semibold", mode === m ? "bg-card shadow-sm" : "text-muted")}
+              className={cx(
+                "press flex h-12 items-center justify-center gap-1.5 text-[15px] font-medium",
+                i > 0 && "border-l border-line",
+                mode === m ? "bg-fab text-on-fab" : "text-ink",
+              )}
             >
+              {mode === m && <Check size={17} strokeWidth={2.25} aria-hidden />}
               {m === "book" ? t.modeBook : t.modeClose}
             </button>
           ))}
@@ -667,11 +684,11 @@ function AddSheet({
                 }}
                 className={cx(
                   "press flex h-16 w-[58px] shrink-0 flex-col items-center justify-center rounded-2xl text-center",
-                  selected ? "bg-ink text-paper" : d.closed ? "hatch border border-line text-muted" : "border border-line bg-card",
+                  selected ? "bg-primary text-on-primary" : d.closed ? "text-muted opacity-45" : "border border-line",
                 )}
               >
-                <span className="text-[12px] leading-none font-semibold">{label.top}</span>
-                <span className="mt-1.5 text-[19px] leading-none font-semibold tabular-nums">{label.bottom}</span>
+                <span className="text-[12px] leading-none font-medium">{label.top}</span>
+                <span className="mt-1.5 text-[19px] leading-none font-medium tabular-nums">{label.bottom}</span>
               </button>
             );
           })}
@@ -694,14 +711,14 @@ function AddSheet({
                   aria-pressed={selected}
                   onClick={() => tap(s.time)}
                   className={cx(
-                    "press h-12 rounded-xl text-[16px] font-semibold tabular-nums",
+                    "press h-12 rounded-xl text-[16px] font-medium tabular-nums",
                     selected
-                      ? "bg-event text-on-event"
+                      ? "bg-primary text-on-primary"
                       : inRange(s.time)
-                        ? "bg-event/20 text-ink"
+                        ? "bg-fab text-on-fab"
                         : taken
                           ? "text-muted line-through opacity-50"
-                          : "border border-line bg-card",
+                          : "border border-line",
                   )}
                 >
                   {s.time}
@@ -727,13 +744,13 @@ function AddSheet({
               autoCapitalize="words"
               enterKeyHint="done"
               placeholder={t.defaultName}
-              className="mt-2 h-14 w-full rounded-2xl border border-line bg-paper px-4 text-[17px] text-ink outline-none placeholder:text-muted focus:border-ink"
+              className="mt-2 h-14 w-full rounded-xl border border-line bg-card px-4 text-[17px] text-ink outline-none placeholder:text-muted focus:border-2 focus:border-primary"
             />
           </>
         )}
 
         {error && (
-          <p role="alert" className="mt-4 rounded-xl bg-danger/12 px-4 py-3 text-[15px] leading-snug font-medium text-danger">
+          <p role="alert" className="mt-4 rounded-xl bg-danger/10 px-4 py-3 text-[15px] leading-snug text-danger">
             {error}
           </p>
         )}
@@ -773,8 +790,8 @@ function BookingSheet({
 
   const rows: Array<{ key: string; icon: ReactNode; label: string; href?: string }> = a.customerPhone
     ? [
-        { key: "call", icon: <Phone size={20} aria-hidden />, label: t.call, href: `tel:+${a.customerPhone}` },
-        { key: "wa", icon: <MessageCircle size={20} aria-hidden />, label: t.writeWhatsApp, href: whatsAppLink(a.customerPhone) },
+        { key: "call", icon: <Phone size={19} strokeWidth={1.75} aria-hidden />, label: t.call, href: `tel:+${a.customerPhone}` },
+        { key: "wa", icon: <MessageCircle size={19} strokeWidth={1.75} aria-hidden />, label: t.writeWhatsApp, href: whatsAppLink(a.customerPhone) },
       ]
     : [];
 
@@ -789,8 +806,8 @@ function BookingSheet({
           {rows.map((row, i) => {
             const inner = (
               <>
-                <span className="grid h-9 w-9 place-items-center rounded-full bg-paper">{row.icon}</span>
-                <span className="flex-1 text-[16px] font-semibold">{row.label}</span>
+                <span className="grid h-9 w-9 place-items-center rounded-full bg-fill">{row.icon}</span>
+                <span className="flex-1 text-[16px]">{row.label}</span>
                 <ChevronRight size={18} className="text-muted" aria-hidden />
               </>
             );
@@ -814,8 +831,8 @@ function BookingSheet({
           disabled={busy}
           onClick={() => (confirming ? onCancel() : setConfirming(true))}
           className={cx(
-            "press mt-6 h-14 w-full rounded-2xl text-[17px] font-semibold disabled:opacity-40",
-            confirming ? "bg-danger text-on-danger" : "border border-danger text-danger",
+            "press mt-6 h-14 w-full rounded-full text-[16px] font-medium disabled:opacity-40",
+            confirming ? "bg-danger text-on-danger" : "border border-line text-danger",
           )}
         >
           {confirming ? t.confirmCancelBooking : t.cancelBooking}
@@ -858,8 +875,8 @@ function DaySheet({
           disabled={busy}
           onClick={onToggle}
           className={cx(
-            "press h-14 w-full rounded-2xl text-[17px] font-semibold disabled:opacity-40",
-            day.closed ? "mt-6 bg-ink text-paper" : "mt-3 border border-line",
+            "press h-14 w-full rounded-full text-[16px] font-medium disabled:opacity-40",
+            day.closed ? "mt-6 bg-primary text-on-primary" : "mt-3 border border-line text-primary",
           )}
         >
           {day.closed === "CLOSURE" ? t.openShop : t.closeShop}
@@ -873,7 +890,7 @@ function TimeSelect({ label, value, options, onChange }: { label: string; value:
   const id = useId();
   return (
     <div>
-      <label htmlFor={id} className="block text-[13px] font-semibold tracking-wide text-muted uppercase">
+      <label htmlFor={id} className="block text-[14px] font-medium text-muted">
         {label}
       </label>
       <div className="relative mt-2">
@@ -881,7 +898,7 @@ function TimeSelect({ label, value, options, onChange }: { label: string; value:
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="h-14 w-full appearance-none rounded-2xl border border-line bg-paper pr-10 pl-4 text-[18px] font-semibold text-ink tabular-nums outline-none focus:border-ink"
+          className="h-14 w-full appearance-none rounded-xl border border-line bg-card pr-10 pl-4 text-[17px] text-ink tabular-nums outline-none focus:border-2 focus:border-primary"
         >
           {options.map((o) => (
             <option key={o} value={o}>
@@ -898,7 +915,21 @@ function TimeSelect({ label, value, options, onChange }: { label: string; value:
 const ALL_TIMES = Array.from({ length: 48 }, (_, i) => timeOfMinutes(i * SLOT_MINUTES));
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
-function SettingsSheet({ copy, settings, busy, onSubmit, onClose }: { copy: Copy; settings: Settings; busy: boolean; onSubmit: (s: Settings) => void; onClose: () => void }) {
+function SettingsSheet({
+  copy,
+  shopName,
+  settings,
+  busy,
+  onSubmit,
+  onClose,
+}: {
+  copy: Copy;
+  shopName: string;
+  settings: Settings;
+  busy: boolean;
+  onSubmit: (s: Settings) => void;
+  onClose: () => void;
+}) {
   const t = copy.app;
   const [open, setOpen] = useState(settings.openTime);
   const [close, setClose] = useState(settings.closeTime);
@@ -907,6 +938,7 @@ function SettingsSheet({ copy, settings, busy, onSubmit, onClose }: { copy: Copy
 
   return (
     <Sheet title={t.settingsTitle} dismissLabel={t.dismiss} onClose={onClose}>
+      <p className="-mt-1 mb-5 text-[15px] text-muted">{shopName}</p>
       <div className="grid grid-cols-2 gap-3">
         <TimeSelect
           label={t.openTime}
@@ -930,7 +962,7 @@ function SettingsSheet({ copy, settings, busy, onSubmit, onClose }: { copy: Copy
               type="button"
               aria-pressed={isOff}
               onClick={() => setOff(isOff ? off.filter((d) => d !== day) : [...off, day])}
-              className={cx("press h-12 rounded-xl text-[15px] font-semibold", isOff ? "bg-ink text-paper" : "border border-line bg-card")}
+              className={cx("press h-12 rounded-xl text-[15px] font-medium", isOff ? "bg-primary text-on-primary" : "border border-line")}
             >
               {copy.weekdaysShort[day]}
             </button>

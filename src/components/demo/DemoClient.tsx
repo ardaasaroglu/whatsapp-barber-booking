@@ -54,6 +54,13 @@ export function DemoClient({ defaultLocale, shopName }: { defaultLocale: Locale;
     return () => window.clearTimeout(timer);
   }, []);
 
+  // Full-screen mode is the app itself: the page behind it (and behind Safari's toolbar) takes its colors.
+  useEffect(() => {
+    if (!bare) return;
+    document.documentElement.classList.add("barber-root");
+    return () => document.documentElement.classList.remove("barber-root");
+  }, [bare]);
+
   // A fresh seeded store on first load, on every language switch and on Reset.
   useEffect(() => {
     if (!ready) return;

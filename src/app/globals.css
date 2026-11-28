@@ -23,6 +23,11 @@
   --color-event: #1967d2;
   --color-on-event: #ffffff;
   --color-now: #d93025;
+  --color-fill: #efece6;
+  --color-primary: #16120f;
+  --color-on-primary: #ffffff;
+  --color-fab: #d3e3fd;
+  --color-on-fab: #041e49;
 
   --color-chat-bg: #efeae2;
   --color-chat-bar: #0f4c40;
@@ -56,28 +61,60 @@
 }
 
 /*
- * Dark mode follows the phone. Scoped to the barber app (.barber-theme) and, on its own page,
- * to the whole document (html.barber-root), so the public demo page keeps its light look.
- * Ink and paper swap, so "bg-ink text-paper" buttons stay readable in both themes.
+ * The barber app speaks a phone calendar's language: white or near-black surfaces, neutral
+ * grays, Material 3 tonal blues. Scoped to the app (.barber-theme) and, on its own page, to the
+ * whole document (html.barber-root) so the page behind it (and behind Safari's floating toolbar)
+ * is always the app's own color. The public demo page keeps its warm look.
+ * Every text pair meets WCAG AA (4.5:1) in both themes.
  */
+:root.barber-root,
+.barber-theme {
+  --color-paper: #ffffff;
+  --color-card: #ffffff;
+  --color-fill: #f1f3f4;
+  --color-ink: #1f1f1f;
+  --color-ink-soft: #303134;
+  --color-line: #dadce0;
+  --color-muted: #5f6368;
+  --color-primary: #0b57d0;
+  --color-on-primary: #ffffff;
+  --color-event: #1967d2;
+  --color-on-event: #ffffff;
+  --color-now: #ea4335;
+  --color-fab: #d3e3fd;
+  --color-on-fab: #041e49;
+  --color-danger: #b3261e;
+  --color-on-danger: #ffffff;
+}
+
 @media (prefers-color-scheme: dark) {
   :root.barber-root,
   .barber-theme {
     color-scheme: dark;
     --color-paper: #1f1f1f;
     --color-card: #2b2b2e;
-    --color-ink: #e8eaed;
+    --color-fill: #303134;
+    --color-ink: #e3e3e3;
     --color-ink-soft: #3c4043;
     --color-line: #3c4043;
     --color-muted: #9aa0a6;
-    --color-accent: #f28b82;
-    --color-danger: #f28b82;
-    --color-on-danger: #1f1f1f;
-    --color-hatch: #35363a;
+    --color-primary: #a8c7fa;
+    --color-on-primary: #062e6f;
     --color-event: #5ea8e8;
     --color-on-event: #0e1a26;
-    --color-now: #f28b82;
+    --color-now: #e3e3e3;
+    --color-fab: #004a77;
+    --color-on-fab: #c2e7ff;
+    --color-danger: #f2b8b5;
+    --color-on-danger: #601410;
+    --color-accent: #f28b82;
   }
+}
+
+/* An app shell, not a document: no rubber-band revealing what is behind it. */
+:root.barber-root,
+:root.barber-root body {
+  overscroll-behavior: none;
 }
 
 html,
@@ -104,6 +141,7 @@ body {
 
 /* Pressed feedback without layout shift. */
 .press {
+  touch-action: manipulation;
   transition: background-color 120ms ease-out, opacity 120ms ease-out, color 120ms ease-out;
 }
 .press:active {
