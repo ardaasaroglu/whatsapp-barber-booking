@@ -208,8 +208,8 @@ Useful demo links: `/demo?lang=tr`, `/demo?bare=1&view=barber` (full screen, goo
 About an hour, $0 a month.
 
 1. **Hosting.** Import the repo into [Vercel](https://vercel.com) and set `SHOP_NAME` and `LOCALE` (all variables are described in [`.env.example`](.env.example)).
-2. **Database.** In the Vercel project, open Storage, add Neon (free) and connect it. It fills in `DATABASE_URL`, and the app creates its tables on first run.
-3. **Secrets.** Add `BARBER_PIN` (6+ digits, the PIN you give the barber) and `AUTH_SECRET` (16+ random characters), then redeploy.
+2. **Database.** In the Vercel project, open Storage, add Neon (free) and connect it. Pick the region nearest your shop (Frankfurt for Istanbul), turn off Neon Auth (the app has its own PIN), and set the environment variable prefix to `DATABASE` so the app receives `DATABASE_URL`. The app creates its tables on first run.
+3. **Secrets.** Add `BARBER_PIN` (6+ digits, the PIN you give the barber) and `AUTH_SECRET` (16+ random characters), then redeploy. If the dashboard asks for your authenticator code before a deploy, a push to `main` deploys too.
 4. **The barber's phone.** Open the site, enter the PIN, then Add to Home Screen.
 5. **Daily check.** Add `CRON_SECRET` (random), `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_CHAT_ID`. To test it: `curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-site>/api/health?test=1"`.
 6. **WhatsApp.**
