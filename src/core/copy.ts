@@ -117,6 +117,8 @@ export interface AppCopy {
   pinWrong: string;
   pinLocked: string;
   pinNotConfigured: string;
+  pinHint: string;
+  pinStays: string;
   offline: string;
   offlineSaved: (time: string) => string;
   loading: string;
@@ -125,6 +127,12 @@ export interface AppCopy {
   closedDay: string;
   goToToday: string;
   fabLabel: string;
+  searchLabel: string;
+  searchPlaceholder: string;
+  searchHint: (days: number) => string;
+  searchEmpty: string;
+  back: string;
+  clearSearch: string;
   newEntry: string;
   modeBook: string;
   modeClose: string;
@@ -307,6 +315,8 @@ function trCopy(): Copy {
       pinWrong: "PIN yanlış.",
       pinLocked: "Çok fazla yanlış deneme. Bir saat içinde tekrar dene.",
       pinNotConfigured: "Sunucu ayarı eksik: en az 6 haneli BARBER_PIN ve AUTH_SECRET gerekli.",
+      pinHint: "PIN'inle giriş yap.",
+      pinStays: "Bu telefonda bir yıl açık kalır.",
       offline: "Bağlantı yok. Tekrar deneniyor…",
       offlineSaved: (time) => `Bağlantı yok. Saat ${time} kaydı gösteriliyor.`,
       loading: "Yükleniyor…",
@@ -315,6 +325,12 @@ function trCopy(): Copy {
       closedDay: "kapalı",
       goToToday: "Bugüne git",
       fabLabel: "Randevu ekle veya saat kapat",
+      searchLabel: "Müşteri ara",
+      searchPlaceholder: "İsim veya telefon",
+      searchHint: (days) => `Önümüzdeki ${days} günün randevularında arar.`,
+      searchEmpty: "Bu aramaya uyan randevu yok.",
+      back: "Geri",
+      clearSearch: "Temizle",
       newEntry: "Yeni",
       modeBook: "Randevu",
       modeClose: "Saat kapat",
@@ -385,7 +401,7 @@ function trCopy(): Copy {
       sourceLink: "Kaynak kod (GitHub)",
       privacyNote: "Demo tamamen tarayıcıda çalışır. Gerçek WhatsApp'a veya veritabanına bağlanmaz.",
       languageLabel: "Dil",
-      customerName: "Ahmet",
+      customerName: "Arda",
     },
   };
 }
@@ -495,6 +511,8 @@ function enCopy(): Copy {
       pinWrong: "Wrong PIN.",
       pinLocked: "Too many wrong PINs. Try again within an hour.",
       pinNotConfigured: "Server setup incomplete: a 6+ digit BARBER_PIN and an AUTH_SECRET are required.",
+      pinHint: "Sign in with your PIN.",
+      pinStays: "Stays signed in on this phone for a year.",
       offline: "No connection. Retrying…",
       offlineSaved: (time) => `No connection. Showing the copy saved at ${time}.`,
       loading: "Loading…",
@@ -503,6 +521,12 @@ function enCopy(): Copy {
       closedDay: "closed",
       goToToday: "Go to today",
       fabLabel: "Add a booking or close time",
+      searchLabel: "Search customers",
+      searchPlaceholder: "Name or phone",
+      searchHint: (days) => `Looks through bookings in the next ${days} days.`,
+      searchEmpty: "No bookings match.",
+      back: "Back",
+      clearSearch: "Clear",
       newEntry: "New",
       modeBook: "Booking",
       modeClose: "Close time",

@@ -4,7 +4,7 @@ import { addDays, istanbulDate, toIso } from "@/core/time";
 import type { Locale } from "@/core/types";
 
 const NAMES: Record<Locale, string[]> = {
-  tr: ["Mehmet", "Emre", "Can", "Burak", "Kerem", "Ozan", "Selim", "Tolga"],
+  tr: ["Berk Yılmaz", "Emre", "Can Demir", "Kerem", "Mert Aydın", "Onur", "Selim Kaya", "Tolga"],
   en: ["Sam", "Leo", "Max", "Noah", "Ben", "Eli", "Tom", "Jay"],
 };
 

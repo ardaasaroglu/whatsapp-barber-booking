@@ -66,6 +66,7 @@ For the barber, a **PWA instead of a native app**: an icon on his home screen, u
 * **An agenda, like a phone calendar's:** the next 14 days in one scroll. Bookings are cards, closed time is a gray block, free time is one quiet line, and a red line marks now. It opens on now and follows the phone's dark mode.
 * **One + button** in the thumb zone: add a phone or walk-in booking with an optional name, or close a slot or a range (an errand). Closing over a customer booking is refused and names them, because the bot cannot warn that customer for him.
 * **Tap a booking** to call, message on WhatsApp, or cancel (two taps). Cancelling a WhatsApp booking offers **Notify customer**: WhatsApp opens on his phone with an apology already written. He taps send. It costs nothing, because it goes out from his own app, not the API.
+* **Search** by name or phone, for the call that starts with "when was I booked?". Turkish letters are optional: "sahin" finds Şahin.
 * **Tap a day** to close the shop for it: existing bookings stay, WhatsApp stops offering the day.
 * **Settings**: opening hours and weekly days off.
 
@@ -87,7 +88,8 @@ For the barber, a **PWA instead of a native app**: an icon on his home screen, u
 | Multiple staff | One chair. |
 | Customer accounts or a booking website | They would add back the friction the WhatsApp decision removes. |
 | AI and free-text understanding | Taps are faster, cost nothing and never read "5'e" as 05:00 instead of 17:00. |
-| Offline mode | The shop has a connection. The app refreshes the moment it comes back to the front. |
+| Week view, month picker, bottom navigation | One screen does the job. A week of 30-minute slots is unreadable on a phone, bookings open only 14 days ahead, and the + sheet already lists every day's free times. There is one destination, so there is nothing to navigate between. |
+| Offline editing | Offline, the app shows the last saved agenda, read-only. The shop has a connection, and the app refreshes the moment it comes back to the front. |
 
 ## Design principles
 

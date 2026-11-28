@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarOff, ChevronDown, ChevronRight, Lock, MessageCircle, Phone, Plus, Settings as SettingsIcon, X } from "lucide-react";
+import { ArrowLeft, CalendarOff, ChevronDown, ChevronRight, Lock, MessageCircle, Phone, Plus, Search, Settings as SettingsIcon, X } from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -13,9 +13,12 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { agendaItems } from "@/core/agenda";
 import { COPY, type Copy } from "@/core/copy";
+import { searchBookings, type SearchHit } from "@/core/search";
 import type { AgendaDay, AgendaView } from "@/core/service";
 import type { DaySlot } from "@/core/slots";
 import { addDays, istanbulTime, minutesOf, SLOT_MINUTES, timeOfMinutes, weekdayOf } from "@/core/time";
@@ -74,6 +77,7 @@ const cx = (...classes: Array<string | false | null | undefined>) => classes.fil
 const POLL_MS = 60_000;
 const endOf = (time: string) => timeOfMinutes(minutesOf(time) + SLOT_MINUTES);
 
+const TOAST_EXIT_MS = 180;
 const SHEET_EXIT_MS = 260;
 const SHEET_SETTLE_MS = 320;
 const EASE_DRAWER = "cubic-bezier(0.32, 0.72, 0, 1)";
@@ -114,11 +118,17 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
   const [scrolledDown, setScrolledDown] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [sheetSeq, setSheetSeq] = useState(0);
+  const [toastLeaving, setToastLeaving] = useState(false);
+  const [freshIds, setFreshIds] = useState<Set<string>>(() => new Set());
+  const [titleMoved, setTitleMoved] = useState(false);
+  const [search, setSearch] = useState<string | null>(null);
   const requestRef = useRef(0);
   const loadedAt = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const leaveTimer = useRef<number | undefined>(undefined);
+  const knownIds = useRef<Set<string> | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const scrolled = useRef(false);
 
   const load = useCallback(async () => {
@@ -127,6 +137,12 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
       const next = await api.getAgenda();
       if (id !== requestRef.current) return;
       setView(next);
+      // A booking that was not there on the last load (the bot's, or one just added) arrives with a short
+      // fade, so the eye finds it. Never on the first load: the app opens dozens of times a day.
+      const ids = new Set(next.days.flatMap((d) => d.slots.flatMap((s) => (s.status === "BOOKED" && s.appointment ? [s.appointment.id] : []))));
+      const known = knownIds.current;
+      setFreshIds(known ? new Set([...ids].filter((x) => !known.has(x))) : new Set());
+      knownIds.current = ids;
       setOffline(false);
       setSavedAt(null);
       loadedAt.current = new Date().toISOString();
@@ -181,13 +197,39 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     scrollToNow(false);
   }, [view, scrollToNow]);
 
+  // A toast waits while the phone is locked or the app is in the background, so an action like
+  // "Notify customer" is never missed. It leaves with a short fade instead of vanishing.
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), toast.action ? 7000 : 3200);
-    return () => window.clearTimeout(timer);
+    let remaining = toast.action ? 7000 : 3200;
+    let startedAt = Date.now();
+    let timer: number | undefined;
+    const leave = () => {
+      setToastLeaving(true);
+      timer = window.setTimeout(() => {
+        setToast(null);
+        setToastLeaving(false);
+      }, TOAST_EXIT_MS);
+    };
+    const startTimer = () => {
+      startedAt = Date.now();
+      timer = window.setTimeout(leave, Math.max(0, remaining));
+    };
+    const onVisibility = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState === "hidden") remaining -= Date.now() - startedAt;
+      else startTimer();
+    };
+    startTimer();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [toast]);
 
   const showToast = useCallback((text: string, tone: Toast["tone"] = "info", action?: ToastAction) => {
+    setToastLeaving(false);
     setToast({ id: Date.now(), text, tone, action });
   }, []);
 
@@ -296,14 +338,29 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
       current = section.dataset.date ?? current;
     }
     setTopDate(current);
+    if (copy.monthName(current) !== copy.monthName(view.today)) setTitleMoved(true);
   };
+
+  // Focus inside the tap itself: iOS raises the keyboard only for a focus made during the gesture.
+  const openSearch = () => {
+    flushSync(() => setSearch(""));
+    searchInputRef.current?.focus();
+  };
+
+  const month = copy.monthName(topDate ?? view.today);
 
   return (
     <div className="barber-theme relative flex h-full flex-col overflow-hidden bg-paper text-ink">
       <div ref={listRef} onScroll={onListScroll} className="relative flex-1 overflow-y-auto overscroll-contain">
         <header ref={headerRef} data-scrolled={scrolledDown} className="nav-material sticky top-0 z-10 pt-[env(safe-area-inset-top)]">
           <div className="flex h-14 items-center gap-1 pr-2 pl-5">
-            <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em]">{copy.monthName(topDate ?? view.today)}</h1>
+            {/* Keyed by month: a new month blurs in instead of swapping letters in place. */}
+            <h1 key={month} className={cx("min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em]", titleMoved && "animate-title-in")}>
+              {month}
+            </h1>
+            <button onClick={openSearch} aria-label={t.searchLabel} className="tap grid h-12 w-12 place-items-center rounded-full">
+              <Search size={22} strokeWidth={1.75} aria-hidden />
+            </button>
             <button onClick={() => scrollToNow(true)} aria-label={t.goToToday} className="tap grid h-12 w-12 place-items-center rounded-full">
               <span className="grid h-[22px] w-[22px] place-items-center rounded-[6px] border-[1.75px] border-current text-[11px] leading-none font-semibold tabular-nums">
                 {Number(view.today.slice(8, 10))}
@@ -338,6 +395,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
                 isToday={index === 0}
                 copy={copy}
                 frozen={frozen}
+                freshIds={freshIds}
                 onDay={() => openSheet({ kind: "day", day })}
                 onBooking={(slot) => openSheet({ kind: "booking", date: day.date, slot })}
                 onClosed={(from, to, ids) => openSheet({ kind: "closed", date: day.date, from, to, ids })}
@@ -357,7 +415,19 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
         <Plus size={26} strokeWidth={2} aria-hidden />
       </button>
 
-      <ToastView toast={toast} />
+      {search !== null && (
+        <SearchView
+          copy={copy}
+          days={view.days}
+          query={search}
+          inputRef={searchInputRef}
+          onQuery={setSearch}
+          onClose={() => setSearch(null)}
+          onPick={(hit) => openSheet({ kind: "booking", date: hit.date, slot: hit.slot })}
+        />
+      )}
+
+      <ToastView toast={toast} leaving={toastLeaving} />
 
       <SheetLeaving.Provider value={leaving}>
         <Fragment key={sheetSeq}>
@@ -435,6 +505,7 @@ function DaySection({
   isToday,
   copy,
   frozen,
+  freshIds,
   onDay,
   onBooking,
   onClosed,
@@ -444,6 +515,7 @@ function DaySection({
   isToday: boolean;
   copy: Copy;
   frozen: boolean;
+  freshIds: Set<string>;
   onDay: () => void;
   onBooking: (slot: DaySlot) => void;
   onClosed: (from: string, to: string, ids: string[]) => void;
@@ -495,6 +567,7 @@ function DaySection({
                 className={cx(
                   "tap flex min-h-[58px] w-full items-center gap-3 rounded-[10px] bg-event py-2 pr-3 pl-4 text-left text-on-event [--tap-scale:0.98]",
                   item.slot.isPast && "opacity-50",
+                  freshIds.has(a.id) && "animate-card-in",
                 )}
               >
                 <span className="min-w-0 flex-1">
@@ -547,7 +620,7 @@ function DaySection({
   );
 }
 
-function ToastView({ toast }: { toast: Toast | null }) {
+function ToastView({ toast, leaving }: { toast: Toast | null; leaving: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-[calc(88px+env(safe-area-inset-bottom))] z-20 flex justify-center px-4" aria-live="polite">
       {toast && (
@@ -555,7 +628,8 @@ function ToastView({ toast }: { toast: Toast | null }) {
           key={toast.id}
           role="status"
           className={cx(
-            "pointer-events-auto flex min-h-12 w-full max-w-[440px] animate-toast-in items-center gap-2 rounded-lg py-1.5 pr-1.5 pl-4 shadow-[0_4px_8px_3px_rgb(0_0_0/0.15),0_1px_3px_rgb(0_0_0/0.3)]",
+            "pointer-events-auto flex min-h-12 w-full max-w-[440px] items-center gap-2 rounded-lg py-1.5 pr-1.5 pl-4 shadow-[0_4px_8px_3px_rgb(0_0_0/0.15),0_1px_3px_rgb(0_0_0/0.3)]",
+            leaving ? "animate-toast-out" : "animate-toast-in",
             toast.tone === "error" ? "bg-danger text-on-danger" : "bg-ink-soft text-white",
           )}
         >
@@ -572,6 +646,116 @@ function ToastView({ toast }: { toast: Toast | null }) {
             ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Find a customer's booking by name or phone, for the call that starts with "when was I booked?".
+ * A full screen over the agenda (which keeps its scroll), results as one grouped list.
+ * Used several times a day, so it only fades in: nothing slides, nothing staggers.
+ */
+function SearchView({
+  copy,
+  days,
+  query,
+  inputRef,
+  onQuery,
+  onClose,
+  onPick,
+}: {
+  copy: Copy;
+  days: AgendaDay[];
+  query: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+  onQuery: (query: string) => void;
+  onClose: () => void;
+  onPick: (hit: SearchHit) => void;
+}) {
+  const t = copy.app;
+  const hits = searchBookings(days, query);
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      // A booking sheet opened from a result closes first.
+      if (event.key === "Escape" && !document.querySelector("[role=dialog]")) closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <div className="absolute inset-0 z-20 flex animate-fade-in flex-col bg-paper text-ink">
+      <div className="shrink-0 pt-[env(safe-area-inset-top)]">
+        <div className="flex h-14 items-center gap-1 pr-4 pl-1">
+          <button onClick={onClose} aria-label={t.back} className="tap grid h-12 w-12 shrink-0 place-items-center rounded-full">
+            <ArrowLeft size={22} strokeWidth={1.75} aria-hidden />
+          </button>
+          <div className="relative min-w-0 flex-1">
+            <input
+              ref={inputRef}
+              type="search"
+              value={query}
+              onChange={(e) => onQuery(e.target.value)}
+              placeholder={t.searchPlaceholder}
+              aria-label={t.searchLabel}
+              enterKeyHint="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="h-11 w-full appearance-none rounded-full bg-fill pr-11 pl-4 text-[17px] text-ink placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  onQuery("");
+                  inputRef.current?.focus();
+                }}
+                aria-label={t.clearSearch}
+                className="tap absolute top-1 right-1 grid h-9 w-9 place-items-center rounded-full text-muted"
+              >
+                <X size={18} strokeWidth={2} aria-hidden />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-10">
+        {!query.trim() ? (
+          <p className="px-1 text-[15px] leading-snug text-muted">{t.searchHint(days.length)}</p>
+        ) : hits.length === 0 ? (
+          <p className="px-1 text-[15px] leading-snug text-muted">{t.searchEmpty}</p>
+        ) : (
+          <ul className="overflow-hidden rounded-2xl bg-fill">
+            {hits.map((hit, i) => {
+              const a = hit.slot.appointment!;
+              return (
+                <li key={a.id}>
+                  {i > 0 && <div aria-hidden className="ml-4 border-t-[0.5px] border-line" />}
+                  <button
+                    onClick={() => onPick(hit)}
+                    className={cx("tap-row flex min-h-16 w-full items-center gap-3 px-4 py-2.5 text-left", hit.slot.isPast && "opacity-50")}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[16px] font-medium">{a.customerName}</span>
+                      <span className="mt-0.5 block text-[14px] text-muted tabular-nums">
+                        {copy.dayLong(hit.date)} · {hit.slot.time}
+                      </span>
+                    </span>
+                    {a.source === "WHATSAPP" && <MessageCircle size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />}
+                    <ChevronRight size={18} className="shrink-0 text-muted" aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
@@ -790,7 +974,7 @@ function AddSheet({
           <span
             aria-hidden
             className={cx(
-              "absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-raised shadow-[0_1px_2px_rgb(0_0_0/0.1),0_3px_8px_rgb(0_0_0/0.08)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
+              "absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-raised shadow-[0_1px_2px_rgb(0_0_0/0.1),0_3px_8px_rgb(0_0_0/0.08)] transition-transform duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)]",
               mode === "close" && "translate-x-full",
             )}
           />
