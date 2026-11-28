@@ -1,12 +1,28 @@
 # WhatsApp Barber Booking
 
+[![CI](https://github.com/ardaasaroglu/whatsapp-barber-booking/actions/workflows/ci.yml/badge.svg)](https://github.com/ardaasaroglu/whatsapp-barber-booking/actions/workflows/ci.yml)
+
 **A $0 booking system for a one-chair barbershop.** Customers book inside WhatsApp in two taps. The barber runs his day from a one-thumb web app on his phone.
 
-I built this for my own barber, who keeps his schedule in a paper notebook. This repo is the product thinking behind it as much as the code.
+**[Try the live demo](https://whatsapp-barber-booking.vercel.app)**: the customer chat runs the real bot engine, and the barber's schedule updates as you tap, entirely in your browser.
 
-![Live demo: the customer's WhatsApp chat on the left, the barber's schedule on the right](docs/screenshots/demo-en.png)
+![A customer books in two taps in WhatsApp, and the booking appears in the barber's schedule](docs/screenshots/demo-booking.gif)
 
-**Try it:** run `npm run dev` and open `/demo`. The customer chat runs the real bot engine and the barber's schedule updates live, entirely in your browser.
+**Status:** in use at the shop since November 2026. The WhatsApp bot is built and tested; it moves onto the shop's own number once Meta's coexistence onboarding is done.
+
+## How it started
+
+A boring haircut got me thinking. My barber still kept his schedule with a pen and a paper notebook, and bookings kept arriving by phone and WhatsApp while he worked.
+
+So I asked a few questions from the chair. How do bookings reach him? Mostly calls and WhatsApp messages, in the middle of a cut. What happens when the notebook isn't within reach? The booking lives in his memory until it doesn't. How do his customers like to get in touch? Mostly WhatsApp.
+
+By the end of the haircut the solution was clear in my head, so I ran it past him: customers keep messaging him on WhatsApp, a bot offers the free times, and his day lives on his phone instead of on paper. We settled the limits before I left the chair: no monthly cost, his own number, nothing new to learn.
+
+I went home and built it over the weekend. He has it now, and it's in active use.
+
+A real problem, solved in a weekend. Spotting problems like this in everyday life, and actually solving them, is what makes product work feel good.
+
+This repo is the product thinking behind it as much as the code.
 
 ---
 
@@ -177,7 +193,7 @@ Barber ─ PWA (Next.js) ─▶ /api/schedule, /api/slots, ... ─▶ services �
 * **Meta WhatsApp Cloud API v26.0.**
 * **A framework-free core** in `src/core`: Istanbul time, slots, the bot engine and the barber's use cases. The same code runs on the server, in the tests and in the browser demo, so the demo cannot drift from production.
 
-Six tables:
+Seven tables:
 
 | Table | Holds |
 |---|---|
@@ -187,13 +203,14 @@ Six tables:
 | `wa_contacts` | Per customer: last message time (conversation gaps) and the barber takeover pause. |
 | `wa_processed_messages` | WhatsApp message ids, so a retried webhook is processed once. |
 | `login_failures` | Rate limit for the PIN (5 wrong PINs within an hour lock sign-in). |
+| `app_log` | Errors, sign-ins and WhatsApp sends, counted by the daily report and kept 45 days. |
 
 ```
 src/
   core/        domain logic: time.ts, slots.ts, bot.ts, service.ts, copy.ts (Turkish and English)
   server/      Postgres repo, auth, WhatsApp adapter, schema
   app/         pages, API routes, webhook, manifest, icons, /gizlilik privacy page
-  components/  barber app, PIN screen, demo (chat simulator, phone frames)
+  components/  barber app (barber/: schedule, sheets, search), PIN screen, demo (chat simulator, phone frames)
 tests/         80 tests: bot rules, agenda grouping, booking races, webhook parsing, sign-in rules, search, the daily report, both storage backends
 ```
 
@@ -206,6 +223,8 @@ npm test        # the same contract tests run on the in-memory store and on real
 ```
 
 Useful demo links: `/demo?lang=tr`, `/demo?bare=1&view=barber` (full screen, good on a phone), `/demo?autoplay=1`.
+
+![The demo page: the customer's chat and the barber's schedule side by side, in English or Turkish](docs/screenshots/demo-en.png)
 
 ## Deploy it for a shop
 
