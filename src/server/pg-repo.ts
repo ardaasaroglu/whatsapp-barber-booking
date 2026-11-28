@@ -1,0 +1,213 @@
+import type { BookResult, CreateResult, Repo } from "@/core/repo";
+import { DEFAULT_SETTINGS, type Appointment, type Contact, type NewAppointment, type Settings } from "@/core/types";
+import type { Sql } from "./db";
+
+type Row = Record<string, unknown>;
+
+const COLUMNS = "id, start_time, customer_name, customer_phone, wa_sender_id, type, source, status, created_at";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const iso = (value: unknown) => (value instanceof Date ? value : new Date(String(value))).toISOString();
+const isoOrNull = (value: unknown) => (value == null ? null : iso(value));
+const textOrNull = (value: unknown) => (value == null ? null : String(value));
+const intArray = (values: number[]) => `{${values.map((v) => Math.trunc(v)).join(",")}}`;
+
+function toAppointment(r: Row): Appointment {
+  return {
+    id: String(r.id),
+    startTime: iso(r.start_time),
+    customerName: String(r.customer_name ?? ""),
+    customerPhone: textOrNull(r.customer_phone),
+    waSenderId: textOrNull(r.wa_sender_id),
+    type: r.type as Appointment["type"],
+    source: r.source as Appointment["source"],
+    status: r.status as Appointment["status"],
+    createdAt: iso(r.created_at),
+  };
+}
+
+function toContact(r: Row): Contact {
+  return {
+    senderId: String(r.sender_id),
+    phone: textOrNull(r.phone),
+    name: textOrNull(r.name),
+    lastInboundAt: isoOrNull(r.last_inbound_at),
+    pausedUntil: isoOrNull(r.paused_until),
+  };
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
+}
+
+/** Postgres implementation of the storage contract. Works with Neon and PGlite. */
+export class PgRepo implements Repo {
+  constructor(private readonly sql: Sql) {}
+
+  async getSettings(): Promise<Settings> {
+    const [r] = await this.sql("SELECT open_time, close_time, closed_weekdays FROM shop_settings WHERE id = 1");
+    if (!r) return { ...DEFAULT_SETTINGS, closedWeekdays: [...DEFAULT_SETTINGS.closedWeekdays] };
+    return {
+      openTime: String(r.open_time),
+      closeTime: String(r.close_time),
+      closedWeekdays: (r.closed_weekdays as unknown[]).map(Number),
+    };
+  }
+
+  async saveSettings(s: Settings) {
+    await this.sql(
+      `INSERT INTO shop_settings (id, open_time, close_time, closed_weekdays, updated_at)
+       VALUES (1, $1, $2, $3::int[], NOW())
+       ON CONFLICT (id) DO UPDATE SET open_time = EXCLUDED.open_time, close_time = EXCLUDED.close_time,
+         closed_weekdays = EXCLUDED.closed_weekdays, updated_at = NOW()`,
+      [s.openTime, s.closeTime, intArray(s.closedWeekdays)],
+    );
+  }
+
+  async listClosures(fromDate: string, toDate: string) {
+    const rows = await this.sql(
+      "SELECT closed_date::text AS d FROM shop_closures WHERE closed_date BETWEEN $1::date AND $2::date ORDER BY closed_date",
+      [fromDate, toDate],
+    );
+    return rows.map((r) => String(r.d));
+  }
+
+  async setClosure(date: string, closed: boolean) {
+    if (closed) await this.sql("INSERT INTO shop_closures (closed_date) VALUES ($1::date) ON CONFLICT DO NOTHING", [date]);
+    else await this.sql("DELETE FROM shop_closures WHERE closed_date = $1::date", [date]);
+  }
+
+  async listConfirmed(fromIso: string, toIso: string) {
+    const rows = await this.sql(
+      `SELECT ${COLUMNS} FROM appointments
+       WHERE status = 'CONFIRMED' AND start_time >= $1::timestamptz AND start_time < $2::timestamptz
+       ORDER BY start_time`,
+      [fromIso, toIso],
+    );
+    return rows.map(toAppointment);
+  }
+
+  async getAppointment(id: string) {
+    if (!UUID_RE.test(id)) return null;
+    const [r] = await this.sql(`SELECT ${COLUMNS} FROM appointments WHERE id = $1::uuid`, [id]);
+    return r ? toAppointment(r) : null;
+  }
+
+  async createAppointment(a: NewAppointment): Promise<CreateResult> {
+    try {
+      const [r] = await this.sql(
+        `INSERT INTO appointments (start_time, customer_name, customer_phone, wa_sender_id, type, source)
+         VALUES ($1::timestamptz, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
+        [a.startTime, a.customerName.slice(0, 100), a.customerPhone?.slice(0, 25) ?? null, a.waSenderId, a.type, a.source],
+      );
+      return { ok: true, appointment: toAppointment(r) };
+    } catch (error) {
+      if (isUniqueViolation(error)) return { ok: false, reason: "TAKEN" };
+      throw error;
+    }
+  }
+
+  async createBlocks(startTimes: string[]) {
+    if (!startTimes.length) return 0;
+    const values = startTimes.map((_, i) => `($${i + 1}::timestamptz, '', 'BLOCKED', 'BARBER')`).join(", ");
+    const rows = await this.sql(
+      `INSERT INTO appointments (start_time, customer_name, type, source) VALUES ${values}
+       ON CONFLICT DO NOTHING RETURNING id`,
+      startTimes,
+    );
+    return rows.length;
+  }
+
+  async cancelAppointment(id: string) {
+    if (!UUID_RE.test(id)) return null;
+    const [r] = await this.sql(
+      `UPDATE appointments SET status = 'CANCELLED', cancelled_at = NOW()
+       WHERE id = $1::uuid AND status = 'CONFIRMED' RETURNING ${COLUMNS}`,
+      [id],
+    );
+    return r ? toAppointment(r) : null;
+  }
+
+  async findActiveBooking(senderId: string, nowIso: string) {
+    const [r] = await this.sql(
+      `SELECT ${COLUMNS} FROM appointments
+       WHERE wa_sender_id = $1 AND type = 'BOOKING' AND status = 'CONFIRMED' AND start_time > $2::timestamptz
+       ORDER BY start_time LIMIT 1`,
+      [senderId, nowIso],
+    );
+    return r ? toAppointment(r) : null;
+  }
+
+  /**
+   * One statement, so it is atomic: cancel the customer's other future bookings and insert the
+   * new one. If the slot was taken a second earlier, the unique index rejects the insert and
+   * the whole statement rolls back, so the old booking survives.
+   */
+  async bookForSender(a: NewAppointment & { waSenderId: string }, nowIso: string): Promise<BookResult> {
+    try {
+      const rows = await this.sql(
+        `WITH replaced AS (
+           UPDATE appointments SET status = 'CANCELLED', cancelled_at = NOW()
+           WHERE wa_sender_id = $4 AND type = 'BOOKING' AND status = 'CONFIRMED'
+             AND start_time > $7::timestamptz AND start_time <> $1::timestamptz
+           RETURNING ${COLUMNS}
+         ), inserted AS (
+           INSERT INTO appointments (start_time, customer_name, customer_phone, wa_sender_id, type, source)
+           VALUES ($1::timestamptz, $2, $3, $4, $5, $6)
+           RETURNING ${COLUMNS}
+         )
+         SELECT 'inserted' AS kind, ${COLUMNS} FROM inserted
+         UNION ALL
+         SELECT 'replaced' AS kind, ${COLUMNS} FROM replaced`,
+        [a.startTime, a.customerName.slice(0, 100), a.customerPhone?.slice(0, 25) ?? null, a.waSenderId, a.type, a.source, nowIso],
+      );
+      const inserted = rows.find((r) => r.kind === "inserted");
+      if (!inserted) throw new Error("bookForSender: insert returned no row");
+      return {
+        ok: true,
+        appointment: toAppointment(inserted),
+        replaced: rows.filter((r) => r.kind === "replaced").map(toAppointment),
+      };
+    } catch (error) {
+      if (isUniqueViolation(error)) return { ok: false, reason: "TAKEN" };
+      throw error;
+    }
+  }
+
+  async markMessageProcessed(messageId: string) {
+    const rows = await this.sql(
+      "INSERT INTO wa_processed_messages (message_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING message_id",
+      [messageId.slice(0, 128)],
+    );
+    return rows.length > 0;
+  }
+
+  async getContact(senderId: string) {
+    const [r] = await this.sql("SELECT * FROM wa_contacts WHERE sender_id = $1", [senderId]);
+    return r ? toContact(r) : null;
+  }
+
+  async findContactByPhone(phone: string) {
+    const [r] = await this.sql("SELECT * FROM wa_contacts WHERE phone = $1 ORDER BY updated_at DESC LIMIT 1", [phone]);
+    return r ? toContact(r) : null;
+  }
+
+  async saveContact(c: Contact) {
+    await this.sql(
+      `INSERT INTO wa_contacts (sender_id, phone, name, last_inbound_at, paused_until, updated_at)
+       VALUES ($1, $2, $3, $4::timestamptz, $5::timestamptz, NOW())
+       ON CONFLICT (sender_id) DO UPDATE SET phone = EXCLUDED.phone, name = EXCLUDED.name,
+         last_inbound_at = EXCLUDED.last_inbound_at, paused_until = EXCLUDED.paused_until, updated_at = NOW()`,
+      [c.senderId.slice(0, 64), c.phone?.slice(0, 25) ?? null, c.name?.slice(0, 100) ?? null, c.lastInboundAt, c.pausedUntil],
+    );
+  }
+
+  async countLoginFailures(sinceIso: string) {
+    const [r] = await this.sql("SELECT COUNT(*)::int AS n FROM login_failures WHERE at > $1::timestamptz", [sinceIso]);
+    return Number(r?.n ?? 0);
+  }
+
+  async recordLoginFailure() {
+    await this.sql("INSERT INTO login_failures DEFAULT VALUES");
+  }
+}

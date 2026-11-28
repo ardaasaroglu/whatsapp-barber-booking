@@ -1,0 +1,213 @@
+# WhatsApp Barber Booking
+
+**A $0 booking system for a one-chair barbershop.** Customers book inside WhatsApp in two taps. The barber runs his day from a one-thumb web app on his phone.
+
+I built this for my own barber, who keeps his schedule in a paper notebook. This repo is the product thinking behind it as much as the code.
+
+![Live demo: the customer's WhatsApp chat on the left, the barber's schedule on the right](docs/screenshots/demo-en.png)
+
+**Try it:** run `npm run dev` and open `/demo`. The customer chat runs the real bot engine and the barber's schedule updates live, entirely in your browser.
+
+---
+
+## The problem
+
+My barber works alone. Bookings arrive by phone call and WhatsApp message, usually in the middle of a haircut. He stops, dries his hands, finds the notebook (when it is within reach) and writes the booking down.
+
+What that costs him:
+
+* **Interrupted work.** Every booking is a context switch with wet hands and a customer in the chair.
+* **Double bookings and lost bookings.** When the notebook isn't at hand, a booking lives in his memory until it doesn't.
+* **Slow answers.** A customer who asks for a time at 14:10 hears back after the cut, or never.
+* **No single source of truth.** The schedule exists on paper in one place.
+
+The jobs to be done:
+
+* **Customer:** "When I want a haircut, let me lock a time without a phone call."
+* **Barber:** "When my hands are busy, let bookings happen without me, and show me my day at a glance."
+
+## Constraints
+
+* **$0 a month** to run. It is a small neighborhood shop.
+* **Usable on day one.** No training, no migration project.
+* **Zero behavior change for customers.**
+* **One thumb, wet hands, two-second glances** for the barber.
+* **Turkish** for the barber and his customers. English for this repo.
+
+## The key decision: meet customers where they already are
+
+| Option | What it asks of customers | Verdict |
+|---|---|---|
+| Native app | Find it in a store, install it, create an account, for one barber | No. Nobody installs an app to book one haircut. Cold start, review cycles, cost. |
+| Web booking page | Learn a new link, switch context, fill in a form | No. It adds friction to a habit that already works. |
+| Off-the-shelf booking link | The same, plus email fields and a generic flow | No. Built for appointments in general, not for a shop that also takes walk-ins and calls. |
+| **WhatsApp bot** | **Nothing new.** They already message him there. | **Yes.** |
+
+Why WhatsApp wins, in product terms:
+
+* **A verified habit, not a hypothesis.** His customers already book over WhatsApp. The demand and the channel are proven. The product removes the human bottleneck inside a behavior that already exists.
+* **Zero switching cost.** No install, no account, no new link to remember. Adoption friction is the usual reason tools for small businesses die, so the design removes it rather than fights it.
+* **Time to value is the first message.** Whatever a customer writes first, the reply is the open days. There is no onboarding step to drop out of.
+* **Distribution is already done.** His number is in every regular's phone. No acquisition channel to build.
+* **Safe failure.** If the bot cannot help, the message is still an ordinary WhatsApp message that the barber reads. The worst case is today.
+
+For the barber, a **PWA instead of a native app**: an icon on his home screen, updates without a store, $0. His job is to glance at a schedule and tap, which the web does well.
+
+## What it does
+
+**Customer, in WhatsApp**
+
+* Any first message returns the next 7 days that still have free times.
+* Tap a day: every free time appears in the message, and a list opens to pick one. Tap a time: confirmed. **Two taps.**
+* The confirmation carries **Change time** and **Cancel** buttons. One active booking per customer; changing swaps the old booking for the new one in a single atomic step.
+
+**Barber, in the web app**
+
+* The day as 30-minute slots: free, booked (WhatsApp or manual) or closed. It opens on the current slot.
+* **Add** a phone or walk-in booking with an optional name. **Close** a single slot with one tap.
+* **Close a range** for an errand. If a customer is booked inside it, it refuses and names them, because the bot cannot warn that customer for him.
+* **Close the shop** for a day: existing bookings stay, WhatsApp stops offering the day.
+* **Settings**: opening hours and weekly days off.
+* Cancelling a WhatsApp booking offers **Notify customer**: WhatsApp opens on his phone with an apology already written. He taps send. It costs nothing, because it goes out from his own app, not the API.
+
+<p>
+  <img src="docs/screenshots/chat-tr.png" alt="The customer's booking flow in Turkish" width="300">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/barber-tr.png" alt="The barber's schedule in Turkish" width="300">
+</p>
+
+## What is deliberately not built
+
+| Not built | Why |
+|---|---|
+| Service types and durations | Every service in this shop takes 30 minutes. A duration engine would add complexity for no gain. |
+| Reminders and no-show follow-ups | Messages the business starts need paid templates. Revisit only if no-shows show up in the data. |
+| Payments or deposits | Not a pain point for a neighborhood barber. |
+| Multiple staff | One chair. |
+| Customer accounts or a booking website | They would add back the friction the WhatsApp decision removes. |
+| AI and free-text understanding | Taps are faster, cost nothing and never read "5'e" as 05:00 instead of 17:00. |
+| Offline mode | The shop has a connection. The app refreshes the moment it comes back to the front. |
+
+## Design principles
+
+1. **Two taps to book.** Every list row carries its own date and time (`t:2026-11-30T14:30`), so an old message is still tappable and no session state can go stale.
+2. **The bot never talks over the barber.** It speaks first once per conversation, answers explicit requests, and leaves everything else to him.
+3. **One reply per customer message.** Notices such as "that time was just taken" ride in the next list's text. Calm for the customer, cheap on the message quota.
+4. **The database prevents double booking, not the UI.** A unique index on confirmed slots settles any race.
+5. **Built for a thumb.** 56px targets, day-level actions in the bottom thumb zone, a second tap for anything destructive.
+
+## How the bot decides whether to answer
+
+```mermaid
+flowchart TD
+  A[WhatsApp message] --> B{Seen this message id before?}
+  B -- yes --> Z[Ignore: a webhook retry]
+  B -- no --> C{A tap on a bot message, or a booking keyword?}
+  C -- yes --> R[Answer: days, times, booking, change or cancel]
+  C -- no --> D{Did the barber write by hand in the last 30 min?}
+  D -- yes --> Q[Stay quiet]
+  D -- no --> E{First message in 6+ hours?}
+  E -- yes --> G[Greet, then show open days or the existing booking]
+  E -- no --> Q2[Stay quiet: the barber reads it in WhatsApp]
+```
+
+Customers also write "on my way", ask about prices and send voice notes. A bot that answers every message with a date list is annoying, and on WhatsApp it is also expensive (see below). So it answers when it is useful and stays quiet otherwise.
+
+## Platform facts that shaped the build
+
+Checked against Meta's documentation in November 2026:
+
+* **Replies are no longer free by default.** Since October 1, 2026 Meta charges for replies inside the 24-hour customer service window, after **1,000 free service messages per business number per month**. Without a payment method, delivery simply stops at the cap. A booking takes about 3 bot messages, so the free tier covers roughly 300 bookings a month, as long as the bot stays out of ordinary chat. That is the economic reason behind the quiet rules.
+* **Keeping his WhatsApp app on the same number** (Meta calls it coexistence) is what lets him see every bot conversation on his phone and step in. Meta's docs require the developer to be a Solution Partner or Tech Provider to onboard a number this way. This is the main setup risk, and the rollout plan tests it first.
+* **Business-scoped user IDs.** Customers who adopt a WhatsApp username can arrive without a phone number. The bot keys every customer on the business-scoped ID and replies through it when no phone number is present.
+* **Hosting terms.** Vercel's free Hobby plan is for non-commercial use only. Netlify's free plan allows commercial projects, so this deploys to Netlify.
+* **iPhone home-screen apps keep their own cookies**, separate from Safari. A magic link opened in Safari would not sign the installed app in, so sign-in is a one-time PIN typed inside the app, kept for a year.
+
+## How success is measured
+
+* **North star: the share of bookings the bot makes.** Initial target: half of all bookings within 4 weeks.
+
+  ```sql
+  SELECT source, COUNT(*) FROM appointments
+  WHERE type = 'BOOKING' AND created_at > NOW() - INTERVAL '28 days'
+  GROUP BY source;
+  ```
+
+* **Interruptions avoided:** bot bookings created during opening hours. Each one is a call he didn't take mid-cut.
+* **Guardrails:** zero double bookings (guaranteed by the schema), bot messages under the 1,000 free monthly quota, and no customer complaints about the bot.
+* **The honest test:** is the notebook still on the counter after two weeks?
+
+## Rollout
+
+1. **Week 1: the app alone.** He drops the notebook and types phone and WhatsApp bookings in by hand. The schedule experience gets proven with no dependency on Meta.
+2. **In parallel: the WhatsApp setup.** A Meta business portfolio in the shop's name, with coexistence tested on a spare number before his real one.
+3. **Week 2: the bot goes live** for regulars. Greeting and away messages in his WhatsApp Business app are switched off, so customers never get two replies.
+4. **Week 4: review the numbers above.** Paid reminders are considered only if no-shows appear in the data.
+
+## Architecture
+
+```
+Customer ─ WhatsApp ─ Meta Cloud API ─▶ /api/webhook ─▶ bot engine ─┐
+                                                                    ├─▶ Postgres (Neon)
+Barber ─ PWA (Next.js) ─▶ /api/schedule, /api/slots, ... ─▶ services ┘
+```
+
+* **Next.js 16** (App Router, TypeScript, Tailwind CSS 4): one repo for the barber app, the webhook, the API and the legal pages.
+* **Neon** serverless Postgres in production, **PGlite** (Postgres compiled to WebAssembly) for local development and tests, so `npm run dev` needs no setup.
+* **Meta WhatsApp Cloud API v26.0.**
+* **A framework-free core** in `src/core`: Istanbul time, slots, the bot engine and the barber's use cases. The same code runs on the server, in the tests and in the browser demo, so the demo cannot drift from production.
+
+Six tables:
+
+| Table | Holds |
+|---|---|
+| `appointments` | Bookings and closed slots, one row per 30-minute slot. A partial unique index allows one confirmed row per start time. |
+| `shop_settings` | Opening hours and weekly days off (a single row). |
+| `shop_closures` | One-off closed days. |
+| `wa_contacts` | Per customer: last message time (conversation gaps) and the barber takeover pause. |
+| `wa_processed_messages` | WhatsApp message ids, so a retried webhook is processed once. |
+| `login_failures` | Rate limit for the PIN (10 wrong PINs in 15 minutes locks sign-in). |
+
+```
+src/
+  core/        domain logic: time.ts, slots.ts, bot.ts, service.ts, copy.ts (Turkish and English)
+  server/      Postgres repo, auth, WhatsApp adapter, schema
+  app/         pages, API routes, webhook, manifest, icons, /gizlilik privacy page
+  components/  barber app, PIN screen, demo (chat simulator, phone frames)
+tests/         58 tests: bot rules, booking races, webhook parsing, both storage backends
+```
+
+## Run it locally
+
+```bash
+npm install
+npm run dev     # http://localhost:3000 (PIN 1234). /demo for the simulator.
+npm test        # the same contract tests run on the in-memory store and on real Postgres
+```
+
+Useful demo links: `/demo?lang=tr`, `/demo?bare=1&view=barber` (full screen, good on a phone), `/demo?autoplay=1`.
+
+## Deploy it for a shop
+
+About an hour, $0 a month.
+
+1. **Database.** Create a free [Neon](https://neon.com) project, put its connection string in `.env.local` as `DATABASE_URL`, then run `npm run db:migrate`.
+2. **Hosting.** Import the repo into [Netlify](https://netlify.com) and set the environment variables from [`.env.example`](.env.example). `SHOP_NAME`, `LOCALE`, `BARBER_PIN` (6+ digits), `AUTH_SECRET` and `DATABASE_URL` are enough for the barber app.
+3. **The barber's phone.** Open the site, enter the PIN, then Add to Home Screen.
+4. **WhatsApp.**
+   * Create a Meta business portfolio **in the shop's name** (you as an admin), so the number stays the shop's.
+   * Create a Meta app with the WhatsApp product and connect the number. To keep the WhatsApp Business app on the same number, onboard it with coexistence through Embedded Signup. Try it on a spare number first.
+   * Webhook URL `https://<your-site>/api/webhook`, verify token `WHATSAPP_VERIFY_TOKEN`, subscribed fields `messages` and `smb_message_echoes`.
+   * Set `WHATSAPP_ACCESS_TOKEN` (a system user token), `WHATSAPP_PHONE_NUMBER_ID` and `WHATSAPP_APP_SECRET`.
+   * Privacy policy URL `https://<your-site>/gizlilik` (or `/privacy`), then switch the app to Live.
+   * In the WhatsApp Business app, turn off greeting and away messages.
+
+The privacy pages double as the KVKK information notice required in Türkiye. Have them reviewed for your own shop.
+
+## Privacy
+
+No customer data lives in this repo. The demo runs in the browser with fictional names and never touches WhatsApp or a database.
+
+## License
+
+MIT. Built by Arda Asaroğlu.
