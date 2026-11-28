@@ -63,17 +63,18 @@ For the barber, a **PWA instead of a native app**: an icon on his home screen, u
 
 **Barber, in the web app**
 
-* The day as 30-minute slots: free, booked (WhatsApp or manual) or closed. It opens on the current slot.
-* **Add** a phone or walk-in booking with an optional name. **Close** a single slot with one tap.
-* **Close a range** for an errand. If a customer is booked inside it, it refuses and names them, because the bot cannot warn that customer for him.
-* **Close the shop** for a day: existing bookings stay, WhatsApp stops offering the day.
+* **An agenda, like a phone calendar's:** the next 14 days in one scroll. Bookings are cards, closed time is hatched, free time is one quiet line, and a red line marks now. It opens on now and follows the phone's dark mode.
+* **One + button** in the thumb zone: add a phone or walk-in booking with an optional name, or close a slot or a range (an errand). Closing over a customer booking is refused and names them, because the bot cannot warn that customer for him.
+* **Tap a booking** to call, message on WhatsApp, or cancel (two taps). Cancelling a WhatsApp booking offers **Notify customer**: WhatsApp opens on his phone with an apology already written. He taps send. It costs nothing, because it goes out from his own app, not the API.
+* **Tap a day** to close the shop for it: existing bookings stay, WhatsApp stops offering the day.
 * **Settings**: opening hours and weekly days off.
-* Cancelling a WhatsApp booking offers **Notify customer**: WhatsApp opens on his phone with an apology already written. He taps send. It costs nothing, because it goes out from his own app, not the API.
 
 <p>
-  <img src="docs/screenshots/chat-tr.png" alt="The customer's booking flow in Turkish" width="300">
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/barber-tr.png" alt="The barber's schedule in Turkish" width="300">
+  <img src="docs/screenshots/chat-tr.png" alt="The customer's booking flow in Turkish" width="260">
+  &nbsp;
+  <img src="docs/screenshots/barber-tr.png" alt="The barber's agenda in Turkish" width="260">
+  &nbsp;
+  <img src="docs/screenshots/barber-tr-dark.png" alt="The barber's agenda in dark mode" width="260">
 </p>
 
 ## What is deliberately not built
@@ -94,7 +95,7 @@ For the barber, a **PWA instead of a native app**: an icon on his home screen, u
 2. **The bot never talks over the barber.** It speaks first once per conversation, answers explicit requests, and leaves everything else to him.
 3. **One reply per customer message.** Notices such as "that time was just taken" ride in the next list's text. Calm for the customer, cheap on the message quota.
 4. **The database prevents double booking, not the UI.** A unique index on confirmed slots settles any race.
-5. **Built for a thumb.** 56px targets, day-level actions in the bottom thumb zone, a second tap for anything destructive.
+5. **Built for a thumb.** A calm list to read, one + button in the thumb zone, every action in a bottom sheet, 48px+ targets, and a second tap for anything destructive.
 
 ## How the bot decides whether to answer
 
@@ -190,7 +191,7 @@ src/
   server/      Postgres repo, auth, WhatsApp adapter, schema
   app/         pages, API routes, webhook, manifest, icons, /gizlilik privacy page
   components/  barber app, PIN screen, demo (chat simulator, phone frames)
-tests/         62 tests: bot rules, booking races, webhook parsing, sign-in rules, both storage backends
+tests/         66 tests: bot rules, agenda grouping, booking races, webhook parsing, sign-in rules, both storage backends
 ```
 
 ## Run it locally

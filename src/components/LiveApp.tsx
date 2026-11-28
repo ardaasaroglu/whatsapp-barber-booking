@@ -18,6 +18,12 @@ export function LiveApp({ shopName, locale }: { shopName: string; locale: Locale
     setSession((s) => s + 1);
   }, []);
 
+  // Let the whole page follow the phone's dark mode, not only the app's box.
+  useEffect(() => {
+    document.documentElement.classList.add("barber-root");
+    return () => document.documentElement.classList.remove("barber-root");
+  }, []);
+
   // Production only: the service worker lets the installed app open without internet.
   useEffect(() => {
     if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
@@ -59,7 +65,7 @@ function PinScreen({ locale, shopName, onSuccess }: { locale: Locale; shopName: 
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-paper px-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <main className="barber-theme flex min-h-dvh items-center justify-center bg-paper px-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-ink">
       <form onSubmit={submit} className="w-full max-w-[360px]">
         <AppMark />
         <p className="mt-6 text-[15px] font-semibold text-muted">{shopName}</p>
@@ -85,7 +91,7 @@ function PinScreen({ locale, shopName, onSuccess }: { locale: Locale; shopName: 
             {error}
           </p>
         )}
-        <button disabled={busy || pin.length < 4} className="press mt-5 h-14 w-full rounded-2xl bg-ink text-[17px] font-semibold text-white disabled:opacity-50">
+        <button disabled={busy || pin.length < 4} className="press mt-5 h-14 w-full rounded-2xl bg-ink text-[17px] font-semibold text-paper disabled:opacity-50">
           {t.pinSubmit}
         </button>
       </form>

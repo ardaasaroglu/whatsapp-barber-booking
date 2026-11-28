@@ -17,7 +17,12 @@
   --color-accent: #b3341f;
   --color-wp: #17734a;
   --color-danger: #b42318;
+  --color-on-danger: #ffffff;
   --color-hatch: #e4ddd2;
+  /* Agenda: bookings read like calendar events, the "now" line like a calendar's. */
+  --color-event: #1967d2;
+  --color-on-event: #ffffff;
+  --color-now: #d93025;
 
   --color-chat-bg: #efeae2;
   --color-chat-bar: #0f4c40;
@@ -48,6 +53,31 @@
 
 :root {
   color-scheme: light;
+}
+
+/*
+ * Dark mode follows the phone. Scoped to the barber app (.barber-theme) and, on its own page,
+ * to the whole document (html.barber-root), so the public demo page keeps its light look.
+ * Ink and paper swap, so "bg-ink text-paper" buttons stay readable in both themes.
+ */
+@media (prefers-color-scheme: dark) {
+  :root.barber-root,
+  .barber-theme {
+    color-scheme: dark;
+    --color-paper: #1f1f1f;
+    --color-card: #2b2b2e;
+    --color-ink: #e8eaed;
+    --color-ink-soft: #3c4043;
+    --color-line: #3c4043;
+    --color-muted: #9aa0a6;
+    --color-accent: #f28b82;
+    --color-danger: #f28b82;
+    --color-on-danger: #1f1f1f;
+    --color-hatch: #35363a;
+    --color-event: #5ea8e8;
+    --color-on-event: #0e1a26;
+    --color-now: #f28b82;
+  }
 }
 
 html,

@@ -1,21 +1,31 @@
 "use client";
 
-import { CalendarOff, ChevronDown, Lock, Phone, Plus, Settings as SettingsIcon, Store, TimerOff, X } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { CalendarOff, ChevronDown, ChevronRight, Lock, MessageCircle, Phone, Plus, Settings as SettingsIcon, X } from "lucide-react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { agendaItems } from "@/core/agenda";
 import { COPY, type Copy } from "@/core/copy";
-import type { ScheduleView, StripDay } from "@/core/service";
-import { slotTimes, type DaySlot } from "@/core/slots";
-import { istanbulDate, istanbulTime, minutesOf, SLOT_MINUTES, timeOfMinutes } from "@/core/time";
+import type { AgendaDay, AgendaView } from "@/core/service";
+import type { DaySlot } from "@/core/slots";
+import { addDays, istanbulTime, minutesOf, SLOT_MINUTES, timeOfMinutes, weekdayOf } from "@/core/time";
 import type { Appointment, Locale, Settings } from "@/core/types";
 import { AuthRequiredError, whatsAppLink, type ActionResult, type ScheduleApi } from "@/lib/api-client";
 
 /**
- * The barber's single screen, built for one thumb between haircuts: date strip on top,
- * the day's 30-minute slots in the middle, the three day-level actions in the thumb zone at the
- * bottom. Every control is at least 56px tall. Destructive taps need a second tap.
+ * The barber's single screen, modeled on a phone calendar's agenda: one scrolling list of days,
+ * bookings as cards, closed time hatched, free time as a quiet line, a "now" line, and one +
+ * button in the thumb zone. Every action lives in a bottom sheet, so the list stays calm.
  */
 
-type SheetState = null | { kind: "add"; slot: DaySlot } | { kind: "range" } | { kind: "settings" };
+type Mode = "book" | "close";
+
+type SheetState =
+  | null
+  | { kind: "add"; date: string; time?: string; mode: Mode }
+  | { kind: "booking"; date: string; slot: DaySlot }
+  | { kind: "closed"; date: string; from: string; to: string; ids: string[] }
+  | { kind: "day"; day: AgendaDay }
+  | { kind: "settings" };
+
 type Failed = Extract<ActionResult, { ok: false }>;
 type Succeeded = Extract<ActionResult, { ok: true }>;
 
@@ -41,34 +51,29 @@ export interface BarberAppProps {
   onAuthRequired?: () => void;
   onNotifyCustomer?: (appointment: Appointment, message: string) => void;
   canNotify?: (appointment: Appointment) => boolean;
-  /** Keep the last loaded days on the phone so the schedule still opens without internet. */
+  /** Keep the last loaded agenda on the phone so it still opens without internet. */
   offlineCacheKey?: string;
 }
 
 const cx = (...classes: Array<string | false | null | undefined>) => classes.filter(Boolean).join(" ");
 const POLL_MS = 60_000;
-const CACHED_DAYS = 14;
+const endOf = (time: string) => timeOfMinutes(minutesOf(time) + SLOT_MINUTES);
 
-type CachedDay = { view: ScheduleView; savedAt: string };
+type Cached = { view: AgendaView; savedAt: string };
 
-/** Last known schedule per date, in this phone's storage. Never required: storage may be blocked. */
-function readCachedDay(key: string, date: string | null): CachedDay | null {
+/** Last known agenda in this phone's storage. Never required: storage may be blocked. */
+function readCache(key: string): Cached | null {
   try {
-    const store = JSON.parse(window.localStorage.getItem(key) ?? "{}") as Record<string, CachedDay>;
-    return store[date ?? istanbulDate(new Date())] ?? null;
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as Cached) : null;
   } catch {
     return null;
   }
 }
 
-function writeCachedDay(key: string, view: ScheduleView) {
+function writeCache(key: string, view: AgendaView) {
   try {
-    const store = JSON.parse(window.localStorage.getItem(key) ?? "{}") as Record<string, CachedDay>;
-    store[view.date] = { view, savedAt: new Date().toISOString() };
-    const newest = Object.entries(store)
-      .sort((a, b) => b[1].savedAt.localeCompare(a[1].savedAt))
-      .slice(0, CACHED_DAYS);
-    window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(newest)));
+    window.localStorage.setItem(key, JSON.stringify({ view, savedAt: new Date().toISOString() } satisfies Cached));
   } catch {
     // Storage full or blocked: the app keeps working online.
   }
@@ -77,63 +82,53 @@ function writeCachedDay(key: string, view: ScheduleView) {
 export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotifyCustomer, canNotify, offlineCacheKey }: BarberAppProps) {
   const copy = COPY[locale];
   const t = copy.app;
-  const [view, setView] = useState<ScheduleView | null>(null);
-  const [date, setDate] = useState<string | null>(null);
+  const [view, setView] = useState<AgendaView | null>(null);
   const [offline, setOffline] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetState>(null);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [pendingCancel, setPendingCancel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const dateRef = useRef<string | null>(null);
   const requestRef = useRef(0);
-  const listRef = useRef<HTMLElement>(null);
-  const scrolledFor = useRef<string | null>(null);
+  const loadedAt = useRef<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(false);
 
-  const load = useCallback(
-    async (target: string | null) => {
-      const id = ++requestRef.current;
-      try {
-        const next = await api.getSchedule(target);
-        if (id !== requestRef.current) return;
-        setView(next);
-        setOffline(false);
-        setSavedAt(null);
-        if (offlineCacheKey) writeCachedDay(offlineCacheKey, next);
-      } catch (error) {
-        if (error instanceof AuthRequiredError) {
-          onAuthRequired?.();
-          return;
-        }
-        if (id !== requestRef.current) return;
-        setOffline(true);
-        const cached = offlineCacheKey ? readCachedDay(offlineCacheKey, target) : null;
-        if (cached) {
-          setView(cached.view);
-          setSavedAt(cached.savedAt);
-        }
+  const load = useCallback(async () => {
+    const id = ++requestRef.current;
+    try {
+      const next = await api.getAgenda();
+      if (id !== requestRef.current) return;
+      setView(next);
+      setOffline(false);
+      setSavedAt(null);
+      loadedAt.current = new Date().toISOString();
+      if (offlineCacheKey) writeCache(offlineCacheKey, next);
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        onAuthRequired?.();
+        return;
       }
-    },
-    [api, onAuthRequired, offlineCacheKey],
-  );
+      if (id !== requestRef.current) return;
+      setOffline(true);
+      const cached = offlineCacheKey ? readCache(offlineCacheKey) : null;
+      if (cached) setView((current) => current ?? cached.view);
+      setSavedAt(loadedAt.current ?? cached?.savedAt ?? null);
+    }
+  }, [api, onAuthRequired, offlineCacheKey]);
 
+  // First load, a slow poll while open, a refresh whenever the app comes back to the front.
   useEffect(() => {
-    dateRef.current = date;
-    const timer = window.setTimeout(() => void load(date), 0);
-    return () => window.clearTimeout(timer);
-  }, [date, load]);
-
-  // Fresh data whenever the app comes back to the front, plus a slow poll while it is open.
-  useEffect(() => {
+    const first = window.setTimeout(() => void load(), 0);
     const refresh = () => {
-      if (document.visibilityState === "visible") void load(dateRef.current);
+      if (document.visibilityState === "visible") void load();
     };
     const timer = window.setInterval(refresh, POLL_MS);
     document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
     window.addEventListener("online", refresh);
-    const unsubscribe = api.subscribe?.(() => void load(dateRef.current));
+    const unsubscribe = api.subscribe?.(() => void load());
     return () => {
+      window.clearTimeout(first);
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("focus", refresh);
@@ -142,26 +137,25 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     };
   }, [api, load]);
 
-  // Opening a day lands on "now" (today) or the top (other days). Polling never moves the list.
-  useEffect(() => {
+  const scrollToNow = useCallback((smooth: boolean) => {
     const list = listRef.current;
-    if (!view || !list || scrolledFor.current === view.date) return;
-    scrolledFor.current = view.date;
-    const target = list.querySelector<HTMLElement>("[data-focus]");
-    list.scrollTop = target ? Math.max(0, target.offsetTop - 12) : 0;
-  }, [view]);
+    const marker = list?.querySelector<HTMLElement>("[data-now]");
+    if (!list) return;
+    list.scrollTo({ top: marker ? Math.max(0, marker.offsetTop - 140) : 0, behavior: smooth ? "smooth" : "auto" });
+  }, []);
+
+  // Opening the app lands on "now". Polling never moves the list.
+  useEffect(() => {
+    if (!view || scrolled.current) return;
+    scrolled.current = true;
+    scrollToNow(false);
+  }, [view, scrollToNow]);
 
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), toast.action ? 7000 : 3200);
     return () => window.clearTimeout(timer);
   }, [toast]);
-
-  useEffect(() => {
-    if (!pendingCancel) return;
-    const timer = window.setTimeout(() => setPendingCancel(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [pendingCancel]);
 
   const showToast = useCallback((text: string, tone: Toast["tone"] = "info", action?: ToastAction) => {
     setToast({ id: Date.now(), text, tone, action });
@@ -172,7 +166,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     [t],
   );
 
-  /** Runs an action, reports it, reloads the day. Returns the result so sheets can show errors inline. */
+  /** Runs an action, reports it, reloads. Returns the result so a sheet can show errors inline. */
   const run = useCallback(
     async (task: () => Promise<ActionResult>, options: { inlineError?: boolean; onSuccess?: (r: Succeeded) => void } = {}) => {
       setBusy(true);
@@ -184,7 +178,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
         } else if (!options.inlineError) {
           showToast(failureText(result), "error");
         }
-        await load(dateRef.current);
+        await load();
         return result;
       } catch (error) {
         if (error instanceof AuthRequiredError) onAuthRequired?.();
@@ -198,35 +192,19 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
 
   if (!view) {
     return (
-      <div className="flex h-full items-center justify-center bg-paper px-6 text-center text-[15px] font-medium text-muted" role="status">
+      <div className="barber-theme flex h-full items-center justify-center bg-paper px-6 text-center text-[15px] font-medium text-muted" role="status">
         {offline ? t.offline : t.loading}
       </div>
     );
   }
 
-  const { today, settings, closed, slots, strip } = view;
-  const selected = view.date;
-  const booked = slots.filter((s) => s.status === "BOOKED").length;
-  const free = slots.filter((s) => s.status === "FREE" && !s.isPast).length;
-  const focusTime = selected === today ? slots.find((s) => !s.isPast)?.time : undefined;
-  // Offline, the schedule is read-only: a tap that cannot reach the server would only confuse.
+  // Offline, the agenda is read-only: a tap that cannot reach the server would only confuse.
   const frozen = busy || offline;
-
-  const cancelBooking = (slot: DaySlot) => {
-    const appointment = slot.appointment;
-    if (!appointment) return;
-    if (pendingCancel !== appointment.id) {
-      setPendingCancel(appointment.id);
-      return;
-    }
-    setPendingCancel(null);
-    void run(() => api.cancel(appointment.id), {
-      onSuccess: (result) => {
-        const message = t.notifyText(appointment.customerName.split(" ")[0] ?? "", copy.dateTime(selected, slot.time));
-        const action = notifyAction(appointment, message);
-        showToast(result.message ?? t.cancelled, "info", action);
-      },
-    });
+  const firstOpenDay = view.days.find((d) => !d.closed)?.date ?? view.today;
+  const closeSheet = () => setSheet(null);
+  const done = (r: Succeeded) => {
+    setSheet(null);
+    if (r.message) showToast(r.message);
   };
 
   const notifyAction = (appointment: Appointment, message: string): ToastAction | undefined => {
@@ -238,298 +216,296 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     return appointment.customerPhone ? { label: t.notifyCustomer, href: whatsAppLink(appointment.customerPhone, message) } : undefined;
   };
 
-  const toggleClosure = () => void run(() => api.toggleClosure(selected));
+  const cancelBooking = (date: string, slot: DaySlot) => {
+    const appointment = slot.appointment;
+    if (!appointment) return;
+    void run(() => api.cancel(appointment.id), {
+      onSuccess: (result) => {
+        setSheet(null);
+        const message = t.notifyText(appointment.customerName.split(" ")[0] ?? "", copy.dateTime(date, slot.time));
+        showToast(result.message ?? t.cancelled, "info", notifyAction(appointment, message));
+      },
+    });
+  };
+
+  const openRange = (ids: string[]) =>
+    void run(
+      async () => {
+        for (const id of ids) {
+          const result = await api.cancel(id);
+          if (!result.ok) return result;
+        }
+        return { ok: true, message: t.rangeOpened };
+      },
+      { onSuccess: done },
+    );
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-paper text-ink">
-      <header className="shrink-0 border-b border-line bg-paper pt-[env(safe-area-inset-top)]">
-        <div className="px-4 pt-4 pb-1">
-          <div className="flex items-baseline justify-between gap-3">
-            <p className="truncate text-[13px] font-semibold text-muted">{shopName}</p>
-            <p className="shrink-0 text-[13px] font-semibold text-muted tabular-nums">{t.summary(booked, free)}</p>
+    <div className="barber-theme relative flex h-full flex-col overflow-hidden bg-paper text-ink">
+      <header className="shrink-0 bg-paper pt-[env(safe-area-inset-top)]">
+        <div className="flex items-center gap-1 py-3 pr-3 pl-5">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[13px] font-medium text-muted">{shopName}</p>
+            <h1 className="truncate text-[24px] leading-8 font-semibold tracking-[-0.015em]">{copy.monthName(view.today)}</h1>
           </div>
-          <h1 className="mt-0.5 truncate text-[22px] leading-7 font-semibold tracking-[-0.01em]">{copy.relativeDay(selected, today)}</h1>
+          <button onClick={() => scrollToNow(true)} aria-label={t.goToToday} className="press grid h-12 w-12 place-items-center rounded-full">
+            <span className="grid h-7 w-7 place-items-center rounded-[7px] border-2 border-ink text-[12px] leading-none font-bold tabular-nums">
+              {Number(view.today.slice(8, 10))}
+            </span>
+          </button>
+          <button
+            onClick={() => setSheet({ kind: "settings" })}
+            disabled={offline}
+            aria-label={t.settings}
+            className="press grid h-12 w-12 place-items-center rounded-full disabled:opacity-40"
+          >
+            <SettingsIcon size={22} aria-hidden />
+          </button>
         </div>
-        <DateStrip copy={copy} strip={strip} today={today} selected={selected} onSelect={(d) => setDate(d)} />
+        {offline && (
+          <p role="status" className="bg-ink px-5 py-2 text-center text-[14px] font-medium text-paper">
+            {savedAt ? t.offlineSaved(istanbulTime(new Date(savedAt))) : t.offline}
+          </p>
+        )}
       </header>
 
-      {offline && (
-        <p role="status" className="shrink-0 bg-ink px-4 py-2 text-center text-[14px] font-medium text-white">
-          {savedAt ? t.offlineSaved(istanbulTime(new Date(savedAt))) : t.offline}
-        </p>
-      )}
-
-      <main ref={listRef} className="relative flex-1 overflow-y-auto overscroll-contain px-3 pt-3 pb-6">
-        {closed && (
-          <div className="mb-3 flex items-center gap-3 rounded-2xl border border-ink bg-card px-4 py-3">
-            <CalendarOff size={22} className="shrink-0" aria-hidden />
-            <p className="flex-1 text-[15px] leading-snug font-medium">{closed === "CLOSURE" ? t.closedClosure : t.closedWeekly}</p>
-            {closed === "CLOSURE" && (
-              <button onClick={toggleClosure} disabled={frozen} className="press h-12 shrink-0 rounded-xl bg-ink px-4 text-[15px] font-semibold text-white disabled:opacity-40">
-                {t.openShop}
-              </button>
+      <div ref={listRef} className="relative flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-32">
+        {view.days.map((day, index) => (
+          <Fragment key={day.date}>
+            {index > 0 && weekdayOf(day.date) === 1 && (
+              <p className="pt-5 pb-1 pl-[68px] text-[13px] font-semibold tracking-wide text-muted uppercase">
+                {t.weekRange(copy.dayMonth(day.date), copy.dayMonth(addDays(day.date, 6)))}
+              </p>
             )}
-          </div>
-        )}
-        <ol className="flex flex-col gap-2">
-          {slots.map((slot) => (
-            <SlotRow
-              key={slot.time}
-              slot={slot}
-              focus={slot.time === focusTime}
+            <DaySection
+              day={day}
+              isToday={index === 0}
               copy={copy}
-              demo={demo}
-              busy={frozen}
-              pendingCancel={pendingCancel === slot.appointment?.id}
-              onAdd={() => setSheet({ kind: "add", slot })}
-              onBlock={() => void run(() => api.blockSlot(selected, slot.time))}
-              onUnblock={() => slot.appointment && void run(() => api.cancel(slot.appointment!.id))}
-              onCancel={() => cancelBooking(slot)}
-              onDemoCall={() => showToast(t.callDisabledInDemo)}
+              frozen={frozen}
+              onDay={() => setSheet({ kind: "day", day })}
+              onBooking={(slot) => setSheet({ kind: "booking", date: day.date, slot })}
+              onClosed={(from, to, ids) => setSheet({ kind: "closed", date: day.date, from, to, ids })}
+              onFree={(time) => setSheet({ kind: "add", date: day.date, time, mode: "book" })}
             />
-          ))}
-        </ol>
-      </main>
+          </Fragment>
+        ))}
+      </div>
 
-      <nav className="grid shrink-0 grid-cols-3 gap-2 border-t border-line bg-card px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
-        <BarButton icon={<TimerOff size={22} aria-hidden />} label={t.blockRange} disabled={Boolean(closed) || frozen} onClick={() => setSheet({ kind: "range" })} />
-        <BarButton
-          icon={<Store size={22} aria-hidden />}
-          label={closed === "CLOSURE" ? t.openShop : t.closeShop}
-          active={closed === "CLOSURE"}
-          disabled={closed === "WEEKLY" || frozen}
-          onClick={toggleClosure}
-        />
-        <BarButton icon={<SettingsIcon size={22} aria-hidden />} label={t.settings} disabled={offline} onClick={() => setSheet({ kind: "settings" })} />
-      </nav>
+      <button
+        onClick={() => setSheet({ kind: "add", date: firstOpenDay, mode: "book" })}
+        disabled={frozen}
+        aria-label={t.fabLabel}
+        className="press absolute right-5 bottom-[calc(20px+env(safe-area-inset-bottom))] z-10 grid h-16 w-16 place-items-center rounded-[20px] bg-event text-on-event shadow-[0_12px_28px_-10px_rgb(0_0_0/0.55)] disabled:opacity-40"
+      >
+        <Plus size={30} strokeWidth={2.25} aria-hidden />
+      </button>
 
       <ToastView toast={toast} />
 
       {sheet?.kind === "add" && (
         <AddSheet
+          key={`${sheet.date}-${sheet.time ?? ""}`}
           copy={copy}
-          slot={sheet.slot}
-          busy={busy}
-          onClose={() => setSheet(null)}
-          onSubmit={(name) => void run(() => api.addBooking(selected, sheet.slot.time, name), { onSuccess: (r) => { setSheet(null); if (r.message) showToast(r.message); } })}
-        />
-      )}
-      {sheet?.kind === "range" && (
-        <RangeSheet
-          copy={copy}
-          settings={settings}
-          date={selected}
-          now={view.now}
-          busy={busy}
-          onClose={() => setSheet(null)}
-          onSubmit={(from, to) =>
-            run(() => api.blockRange(selected, from, to), { inlineError: true, onSuccess: (r) => { setSheet(null); if (r.message) showToast(r.message); } })
+          view={view}
+          initial={sheet}
+          busy={frozen}
+          onClose={closeSheet}
+          onSubmit={({ mode, date, start, end, name }) =>
+            run(
+              () =>
+                mode === "book"
+                  ? api.addBooking(date, start, name)
+                  : end
+                    ? api.blockRange(date, start, endOf(end))
+                    : api.blockSlot(date, start),
+              { inlineError: true, onSuccess: done },
+            )
           }
           failureText={failureText}
+        />
+      )}
+      {sheet?.kind === "booking" && (
+        <BookingSheet
+          copy={copy}
+          date={sheet.date}
+          slot={sheet.slot}
+          demo={demo}
+          busy={frozen}
+          onClose={closeSheet}
+          onCancel={() => cancelBooking(sheet.date, sheet.slot)}
+          onDemoNotice={() => showToast(t.callDisabledInDemo)}
+        />
+      )}
+      {sheet?.kind === "closed" && (
+        <Sheet title={`${t.blocked} · ${sheet.from}-${sheet.to}`} dismissLabel={t.dismiss} onClose={closeSheet}>
+          <p className="text-[15px] text-muted">{copy.dayLong(sheet.date)}</p>
+          <PrimaryButton type="button" disabled={frozen} onClick={() => openRange(sheet.ids)}>
+            {t.openRange}
+          </PrimaryButton>
+        </Sheet>
+      )}
+      {sheet?.kind === "day" && (
+        <DaySheet
+          copy={copy}
+          day={sheet.day}
+          settings={view.settings}
+          busy={frozen}
+          onClose={closeSheet}
+          onToggle={() => void run(() => api.toggleClosure(sheet.day.date), { onSuccess: done })}
+          onAdd={() => setSheet({ kind: "add", date: sheet.day.date, mode: "book" })}
         />
       )}
       {sheet?.kind === "settings" && (
         <SettingsSheet
           copy={copy}
-          settings={settings}
-          busy={busy}
-          onClose={() => setSheet(null)}
-          onSubmit={(next) => void run(() => api.saveSettings(next), { onSuccess: (r) => { setSheet(null); if (r.message) showToast(r.message); } })}
+          settings={view.settings}
+          busy={frozen}
+          onClose={closeSheet}
+          onSubmit={(next) => void run(() => api.saveSettings(next), { onSuccess: done })}
         />
       )}
     </div>
   );
 }
 
-function DateStrip({ copy, strip, today, selected, onSelect }: { copy: Copy; strip: StripDay[]; today: string; selected: string; onSelect: (date: string) => void }) {
-  const selectedRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    selectedRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [selected]);
+function DaySection({
+  day,
+  isToday,
+  copy,
+  frozen,
+  onDay,
+  onBooking,
+  onClosed,
+  onFree,
+}: {
+  day: AgendaDay;
+  isToday: boolean;
+  copy: Copy;
+  frozen: boolean;
+  onDay: () => void;
+  onBooking: (slot: DaySlot) => void;
+  onClosed: (from: string, to: string, ids: string[]) => void;
+  onFree: (time: string) => void;
+}) {
+  const t = copy.app;
+  const items = agendaItems(day.slots, isToday);
+  const visible = items.filter((i) => i.kind !== "now");
 
   return (
-    <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pt-2.5 pb-3" role="tablist" aria-label={copy.app.dateStrip}>
-      {strip.map((day) => {
-        const isSelected = day.date === selected;
-        const label = copy.stripLabel(day.date, today);
-        const description = [copy.dayLong(day.date), day.closed ? copy.app.closedDay : null, day.bookings ? copy.app.bookingsCount(day.bookings) : null]
-          .filter(Boolean)
-          .join(", ");
-        return (
-          <button
-            key={day.date}
-            ref={isSelected ? selectedRef : undefined}
-            role="tab"
-            aria-selected={isSelected}
-            aria-label={description}
-            onClick={() => onSelect(day.date)}
-            className={cx(
-              "press relative flex h-16 w-[58px] shrink-0 flex-col items-center justify-center rounded-2xl text-center",
-              isSelected ? "bg-ink text-white" : day.closed ? "hatch border border-line text-muted" : "border border-line bg-card",
-              !isSelected && day.date === today && "border-2 border-ink",
-            )}
-          >
-            <span className="text-[12px] leading-none font-semibold">{label.top}</span>
-            <span className="mt-1.5 text-[20px] leading-none font-semibold tabular-nums">{label.bottom}</span>
-            {day.bookings > 0 && (
-              <span
-                aria-hidden
+    <section aria-label={copy.dayLong(day.date)} className="flex gap-3 py-3">
+      <button onClick={onDay} aria-label={copy.dayLong(day.date)} className="press flex w-14 shrink-0 flex-col items-center self-start pt-1">
+        <span className={cx("text-[12px] font-semibold tracking-wide uppercase", isToday ? "text-event" : "text-muted")}>
+          {copy.weekdaysShort[weekdayOf(day.date)]}
+        </span>
+        <span
+          className={cx(
+            "mt-1 grid h-11 w-11 place-items-center rounded-full text-[22px] leading-none font-medium tabular-nums",
+            isToday ? "bg-event text-on-event" : day.closed ? "text-muted" : "text-ink",
+          )}
+        >
+          {Number(day.date.slice(8, 10))}
+        </span>
+      </button>
+
+      <div className="flex min-w-0 flex-1 flex-col gap-2 pt-1">
+        {day.closed && (
+          <button onClick={onDay} className="press hatch flex min-h-[52px] items-center gap-2.5 rounded-xl border border-line px-4 text-left">
+            <CalendarOff size={17} className="shrink-0 text-muted" aria-hidden />
+            <span className="text-[15px] font-semibold text-muted">{day.closed === "WEEKLY" ? t.weeklyOffShort : t.closureShort}</span>
+          </button>
+        )}
+        {items.map((item) => {
+          if (item.kind === "now") {
+            return (
+              <div key={item.key} data-now aria-hidden className="relative my-1.5 h-[2px] rounded-full bg-now">
+                <span className="absolute top-1/2 -left-1.5 h-3 w-3 -translate-y-1/2 rounded-full bg-now" />
+              </div>
+            );
+          }
+          if (item.kind === "booking") {
+            const a = item.slot.appointment!;
+            const fromWhatsApp = a.source === "WHATSAPP";
+            return (
+              <button
+                key={item.key}
+                onClick={() => onBooking(item.slot)}
+                aria-label={`${item.from}, ${a.customerName}${fromWhatsApp ? `, ${t.whatsapp}` : ""}`}
                 className={cx(
-                  "absolute -top-2 -right-1.5 grid h-[22px] min-w-[22px] place-items-center rounded-full px-1 text-[12px] font-bold tabular-nums ring-2 ring-paper",
-                  isSelected ? "bg-accent text-white" : "bg-ink text-white",
+                  "press flex min-h-[60px] w-full flex-col justify-center rounded-xl bg-event px-4 py-2.5 text-left text-on-event",
+                  item.slot.isPast && "opacity-55",
                 )}
               >
-                {day.bookings}
+                <span className="w-full truncate text-[16px] leading-snug font-semibold">{a.customerName}</span>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[14px] leading-snug tabular-nums">
+                  {item.from}-{item.to}
+                  {fromWhatsApp && (
+                    <>
+                      <span aria-hidden>·</span>
+                      <MessageCircle size={14} aria-hidden />
+                      {t.whatsapp}
+                    </>
+                  )}
+                </span>
+              </button>
+            );
+          }
+          if (item.kind === "closed") {
+            return (
+              <button
+                key={item.key}
+                onClick={() => onClosed(item.from, item.to, item.ids)}
+                disabled={item.isPast}
+                className={cx("press hatch flex min-h-[52px] w-full items-center gap-2.5 rounded-xl border border-line px-4 text-left", item.isPast && "opacity-55")}
+              >
+                <Lock size={16} className="shrink-0 text-muted" aria-hidden />
+                <span className="text-[15px] font-semibold text-muted">{t.blocked}</span>
+                <span className="text-[15px] font-semibold text-muted tabular-nums">
+                  {item.from}-{item.to}
+                </span>
+              </button>
+            );
+          }
+          return (
+            <button
+              key={item.key}
+              onClick={() => onFree(item.from)}
+              disabled={frozen}
+              className="press flex min-h-[48px] w-full items-center gap-2 rounded-xl border border-dashed border-line px-4 text-left text-muted disabled:opacity-60"
+            >
+              <Plus size={17} className="shrink-0" aria-hidden />
+              <span className="text-[15px]">{t.free}</span>
+              <span className="text-[15px] tabular-nums">
+                {item.from}-{item.to}
               </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function SlotTime({ slot, light, nowLabel }: { slot: DaySlot; light?: boolean; nowLabel: string }) {
-  return (
-    <div className="w-[56px] shrink-0">
-      <p className="text-[19px] leading-none font-semibold tabular-nums">{slot.time}</p>
-      {slot.isNow && <p className={cx("mt-1.5 text-[12px] font-bold tracking-wide uppercase", light ? "text-[#ff9d8a]" : "text-accent")}>{nowLabel}</p>}
-    </div>
-  );
-}
-
-interface SlotRowProps {
-  slot: DaySlot;
-  focus: boolean;
-  copy: Copy;
-  demo?: boolean;
-  busy: boolean;
-  pendingCancel: boolean;
-  onAdd: () => void;
-  onBlock: () => void;
-  onUnblock: () => void;
-  onCancel: () => void;
-  onDemoCall: () => void;
-}
-
-function SlotRow({ slot, focus, copy, demo, busy, pendingCancel, onAdd, onBlock, onUnblock, onCancel, onDemoCall }: SlotRowProps) {
-  const t = copy.app;
-  const base = "flex min-h-[72px] items-center gap-3 rounded-2xl px-3 py-2";
-  const focusProps = focus ? { "data-focus": "" } : {};
-
-  if (slot.status === "FREE") {
-    return (
-      <li {...focusProps} className={cx(base, "border bg-card", slot.isNow ? "border-accent" : "border-line", slot.isPast && "opacity-50")}>
-        <SlotTime slot={slot} nowLabel={t.now} />
-        <span className="flex-1 text-[15px] text-muted">{t.free}</span>
-        {!slot.isPast && (
-          <div className="flex gap-2">
-            <button onClick={onAdd} disabled={busy} className="press inline-flex h-14 items-center gap-1.5 rounded-xl bg-ink px-4 text-[16px] font-semibold text-white">
-              <Plus size={20} aria-hidden />
-              {t.add}
             </button>
-            <button onClick={onBlock} disabled={busy} className="press inline-flex h-14 items-center rounded-xl border border-line bg-card px-4 text-[16px] font-semibold">
-              {t.block}
-            </button>
-          </div>
-        )}
-      </li>
-    );
-  }
-
-  const appointment = slot.appointment!;
-
-  if (slot.status === "BLOCKED") {
-    return (
-      <li {...focusProps} className={cx(base, "hatch border border-line", slot.isPast && "opacity-50")}>
-        <SlotTime slot={slot} nowLabel={t.now} />
-        <span className="flex flex-1 items-center gap-1.5 text-[15px] font-semibold text-muted">
-          <Lock size={16} aria-hidden />
-          {t.blocked}
-        </span>
-        {!slot.isPast && (
-          <button onClick={onUnblock} disabled={busy} className="press h-14 rounded-xl border border-line bg-card px-5 text-[16px] font-semibold">
-            {t.unblock}
-          </button>
-        )}
-      </li>
-    );
-  }
-
-  const fromWhatsApp = appointment.source === "WHATSAPP";
-  const callClass = "press grid h-14 w-14 shrink-0 place-items-center rounded-xl bg-white/12";
-  return (
-    <li {...focusProps} className={cx(base, "bg-ink text-white", slot.isNow && "ring-2 ring-accent ring-offset-2 ring-offset-paper", slot.isPast && "opacity-60")}>
-      <SlotTime slot={slot} light nowLabel={t.now} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-[17px] leading-tight font-semibold">{appointment.customerName}</p>
-        <p className="mt-1 flex items-center gap-1.5 text-[13px] font-medium text-white/80">
-          <span className={cx("h-2 w-2 rounded-full", fromWhatsApp ? "bg-[#3ccf74]" : "bg-white/55")} aria-hidden />
-          {fromWhatsApp ? t.whatsapp : t.manual}
-        </p>
+          );
+        })}
+        {!day.closed && visible.length === 0 && <p className="py-3 text-[15px] text-muted">{t.noFreeTimes}</p>}
       </div>
-      {appointment.customerPhone &&
-        (demo ? (
-          <button onClick={onDemoCall} aria-label={`${t.call}: ${appointment.customerName}`} className={callClass}>
-            <Phone size={22} aria-hidden />
-          </button>
-        ) : (
-          <a href={`tel:+${appointment.customerPhone}`} aria-label={`${t.call}: ${appointment.customerName}`} className={callClass}>
-            <Phone size={22} aria-hidden />
-          </a>
-        ))}
-      {!slot.isPast && (
-        <button
-          onClick={onCancel}
-          disabled={busy}
-          className={cx("press h-14 shrink-0 rounded-xl px-3.5 text-[15px] font-semibold", pendingCancel ? "bg-danger text-white" : "bg-white/12")}
-        >
-          {pendingCancel ? t.confirmCancel : t.cancel}
-        </button>
-      )}
-    </li>
-  );
-}
-
-function BarButton({ icon, label, onClick, disabled, active }: { icon: ReactNode; label: string; onClick: () => void; disabled?: boolean; active?: boolean }) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      aria-pressed={active}
-      aria-label={label}
-      className={cx(
-        "press flex h-[60px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[13px] leading-tight font-semibold",
-        active ? "bg-ink text-white" : "text-ink",
-        disabled && "opacity-40",
-      )}
-    >
-      {icon}
-      <span className="max-w-full truncate">{label}</span>
-    </button>
+    </section>
   );
 }
 
 function ToastView({ toast }: { toast: Toast | null }) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(80px+env(safe-area-inset-bottom))] z-20 flex justify-center px-3" aria-live="polite">
+    <div className="pointer-events-none absolute inset-x-0 bottom-[calc(100px+env(safe-area-inset-bottom))] z-20 flex justify-center px-5" aria-live="polite">
       {toast && (
         <div
           key={toast.id}
           role="status"
           className={cx(
-            "pointer-events-auto flex w-full max-w-[440px] animate-toast-in items-center gap-3 rounded-2xl px-4 py-3 text-white shadow-[0_12px_32px_-12px_rgb(0_0_0/0.55)]",
-            toast.tone === "error" ? "bg-danger" : "bg-ink-soft",
+            "pointer-events-auto flex w-full max-w-[440px] animate-toast-in items-center gap-3 rounded-2xl px-4 py-3 shadow-[0_12px_32px_-12px_rgb(0_0_0/0.55)]",
+            toast.tone === "error" ? "bg-danger text-on-danger" : "bg-ink-soft text-white",
           )}
         >
           <p className="flex-1 text-[15px] leading-snug font-medium">{toast.text}</p>
           {toast.action &&
             (toast.action.href ? (
-              <a href={toast.action.href} target="_blank" rel="noopener noreferrer" className="press inline-flex h-11 shrink-0 items-center rounded-xl bg-white px-3 text-[14px] font-semibold text-ink">
+              <a href={toast.action.href} target="_blank" rel="noopener noreferrer" className="press inline-flex h-11 shrink-0 items-center rounded-xl bg-white px-3 text-[14px] font-semibold text-[#16120f]">
                 {toast.action.label}
               </a>
             ) : (
-              <button onClick={toast.action.onClick} className="press inline-flex h-11 shrink-0 items-center rounded-xl bg-white px-3 text-[14px] font-semibold text-ink">
+              <button onClick={toast.action.onClick} className="press inline-flex h-11 shrink-0 items-center rounded-xl bg-white px-3 text-[14px] font-semibold text-[#16120f]">
                 {toast.action.label}
               </button>
             ))}
@@ -551,30 +527,32 @@ function Sheet({ title, dismissLabel, onClose, children }: { title: string; dism
       if (event.key === "Escape") closeRef.current();
     };
     window.addEventListener("keydown", onKey);
-    panelRef.current?.querySelector<HTMLElement>("input, select")?.focus({ preventScroll: true });
+    panelRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col justify-end">
-      <div className="absolute inset-0 animate-fade-in bg-ink/45" onClick={onClose} aria-hidden />
+      <div className="absolute inset-0 animate-fade-in bg-black/45" onClick={onClose} aria-hidden />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative max-h-[92%] animate-sheet-in overflow-y-auto rounded-t-[28px] bg-card px-5 pt-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-sheet"
+        className="relative flex max-h-[92%] animate-sheet-in flex-col rounded-t-[28px] bg-card shadow-sheet"
       >
-        <div className="mx-auto h-1.5 w-10 rounded-full bg-line" aria-hidden />
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <h2 id={titleId} className="text-[20px] font-semibold tracking-[-0.01em]">
-            {title}
-          </h2>
-          <button onClick={onClose} aria-label={dismissLabel} className="press -mr-2 grid h-12 w-12 place-items-center rounded-full">
-            <X size={22} aria-hidden />
-          </button>
+        <div className="shrink-0 px-5 pt-2.5">
+          <div className="mx-auto h-1.5 w-10 rounded-full bg-line" aria-hidden />
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <h2 id={titleId} className="truncate text-[20px] font-semibold tracking-[-0.01em]">
+              {title}
+            </h2>
+            <button onClick={onClose} aria-label={dismissLabel} className="press -mr-2 grid h-12 w-12 shrink-0 place-items-center rounded-full">
+              <X size={22} aria-hidden />
+            </button>
+          </div>
         </div>
-        <div className="mt-4">{children}</div>
+        <div className="overflow-y-auto px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">{children}</div>
       </div>
     </div>
   );
@@ -582,39 +560,311 @@ function Sheet({ title, dismissLabel, onClose, children }: { title: string; dism
 
 function PrimaryButton({ children, disabled, type = "submit", onClick }: { children: ReactNode; disabled?: boolean; type?: "submit" | "button"; onClick?: () => void }) {
   return (
-    <button type={type} onClick={onClick} disabled={disabled} className="press mt-5 h-14 w-full rounded-xl bg-ink text-[17px] font-semibold text-white disabled:opacity-60">
+    <button type={type} onClick={onClick} disabled={disabled} className="press mt-6 h-14 w-full rounded-2xl bg-ink text-[17px] font-semibold text-paper disabled:opacity-40">
       {children}
     </button>
   );
 }
 
-function AddSheet({ copy, slot, busy, onSubmit, onClose }: { copy: Copy; slot: DaySlot; busy: boolean; onSubmit: (name: string) => void; onClose: () => void }) {
+function SectionLabel({ children }: { children: ReactNode }) {
+  return <p className="mt-6 text-[13px] font-semibold tracking-wide text-muted uppercase first:mt-0">{children}</p>;
+}
+
+interface AddInput {
+  mode: Mode;
+  date: string;
+  start: string;
+  end: string | null;
+  name: string;
+}
+
+function AddSheet({
+  copy,
+  view,
+  initial,
+  busy,
+  onClose,
+  onSubmit,
+  failureText,
+}: {
+  copy: Copy;
+  view: AgendaView;
+  initial: { date: string; time?: string; mode: Mode };
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (input: AddInput) => Promise<ActionResult | null>;
+  failureText: (result: Failed) => string;
+}) {
   const t = copy.app;
+  const nameId = useId();
+  const [mode, setMode] = useState<Mode>(initial.mode);
+  const [date, setDate] = useState(initial.date);
+  const [start, setStart] = useState<string | null>(initial.time ?? null);
+  const [end, setEnd] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const inputId = useId();
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    onSubmit(name);
+  const [error, setError] = useState<string | null>(null);
+
+  const day = view.days.find((d) => d.date === date);
+  const slots = day && !day.closed ? day.slots.filter((s) => !s.isPast && minutesOf(s.time) < minutesOf(view.settings.closeTime)) : [];
+
+  const tap = (time: string) => {
+    setError(null);
+    if (mode === "book" || !start || end || minutesOf(time) <= minutesOf(start)) {
+      setStart(time);
+      setEnd(null);
+      return;
+    }
+    setEnd(time);
   };
+  const inRange = (time: string) => start !== null && end !== null && minutesOf(time) > minutesOf(start) && minutesOf(time) < minutesOf(end);
+
+  const label = mode === "book" ? t.save : !start ? t.selectTime : end ? t.closeRangeLabel(start, endOf(end)) : t.closeOne(start);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!start) return;
+    const result = await onSubmit({ mode, date, start, end, name });
+    if (result && !result.ok) setError(failureText(result));
+  };
+
   return (
-    <Sheet title={t.addTitle(slot.time)} dismissLabel={t.dismiss} onClose={onClose}>
+    <Sheet title={t.newEntry} dismissLabel={t.dismiss} onClose={onClose}>
       <form onSubmit={submit}>
-        <label htmlFor={inputId} className="block text-[15px] font-semibold">
-          {t.nameLabel} <span className="font-normal text-muted">({t.optional})</span>
-        </label>
-        <input
-          id={inputId}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={100}
-          autoComplete="off"
-          autoCapitalize="words"
-          enterKeyHint="done"
-          placeholder={t.defaultName}
-          className="mt-2 h-14 w-full rounded-xl border border-line bg-paper px-4 text-[17px] outline-none placeholder:text-[#8a8178] focus:border-ink"
-        />
-        <PrimaryButton disabled={busy}>{t.save}</PrimaryButton>
+        <div role="group" aria-label={t.newEntry} className="grid grid-cols-2 rounded-2xl bg-paper p-1">
+          {(["book", "close"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              onClick={() => {
+                setMode(m);
+                setEnd(null);
+                setError(null);
+              }}
+              className={cx("press h-11 rounded-xl text-[15px] font-semibold", mode === m ? "bg-card shadow-sm" : "text-muted")}
+            >
+              {m === "book" ? t.modeBook : t.modeClose}
+            </button>
+          ))}
+        </div>
+
+        <SectionLabel>{t.dayLabel}</SectionLabel>
+        <div className="no-scrollbar -mx-5 mt-2 flex gap-2 overflow-x-auto px-5 pb-1">
+          {view.days.map((d) => {
+            const selected = d.date === date;
+            const label = copy.stripLabel(d.date, view.today);
+            return (
+              <button
+                key={d.date}
+                type="button"
+                disabled={Boolean(d.closed)}
+                aria-pressed={selected}
+                onClick={() => {
+                  setDate(d.date);
+                  setStart(null);
+                  setEnd(null);
+                  setError(null);
+                }}
+                className={cx(
+                  "press flex h-16 w-[58px] shrink-0 flex-col items-center justify-center rounded-2xl text-center",
+                  selected ? "bg-ink text-paper" : d.closed ? "hatch border border-line text-muted" : "border border-line bg-card",
+                )}
+              >
+                <span className="text-[12px] leading-none font-semibold">{label.top}</span>
+                <span className="mt-1.5 text-[19px] leading-none font-semibold tabular-nums">{label.bottom}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <SectionLabel>{t.timeLabel}</SectionLabel>
+        {mode === "close" && <p className="mt-1 text-[14px] leading-snug text-muted">{t.rangeHelp}</p>}
+        {slots.length === 0 ? (
+          <p className="mt-3 text-[15px] text-muted">{t.noFreeTimes}</p>
+        ) : (
+          <div className="mt-2 grid grid-cols-4 gap-2">
+            {slots.map((s) => {
+              const selected = s.time === start || s.time === end;
+              const taken = s.status !== "FREE";
+              return (
+                <button
+                  key={s.time}
+                  type="button"
+                  disabled={taken}
+                  aria-pressed={selected}
+                  onClick={() => tap(s.time)}
+                  className={cx(
+                    "press h-12 rounded-xl text-[16px] font-semibold tabular-nums",
+                    selected
+                      ? "bg-event text-on-event"
+                      : inRange(s.time)
+                        ? "bg-event/20 text-ink"
+                        : taken
+                          ? "text-muted line-through opacity-50"
+                          : "border border-line bg-card",
+                  )}
+                >
+                  {s.time}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {mode === "book" && (
+          <>
+            <SectionLabel>
+              <label htmlFor={nameId}>
+                {t.nameLabel} <span className="font-normal tracking-normal normal-case">({t.optional})</span>
+              </label>
+            </SectionLabel>
+            <input
+              id={nameId}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={100}
+              autoComplete="off"
+              autoCapitalize="words"
+              enterKeyHint="done"
+              placeholder={t.defaultName}
+              className="mt-2 h-14 w-full rounded-2xl border border-line bg-paper px-4 text-[17px] text-ink outline-none placeholder:text-muted focus:border-ink"
+            />
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className="mt-4 rounded-xl bg-danger/12 px-4 py-3 text-[15px] leading-snug font-medium text-danger">
+            {error}
+          </p>
+        )}
+        <PrimaryButton disabled={busy || !start}>{label}</PrimaryButton>
       </form>
+    </Sheet>
+  );
+}
+
+function BookingSheet({
+  copy,
+  date,
+  slot,
+  demo,
+  busy,
+  onClose,
+  onCancel,
+  onDemoNotice,
+}: {
+  copy: Copy;
+  date: string;
+  slot: DaySlot;
+  demo?: boolean;
+  busy: boolean;
+  onClose: () => void;
+  onCancel: () => void;
+  onDemoNotice: () => void;
+}) {
+  const t = copy.app;
+  const a = slot.appointment!;
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setTimeout(() => setConfirming(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirming]);
+
+  const rows: Array<{ key: string; icon: ReactNode; label: string; href?: string }> = a.customerPhone
+    ? [
+        { key: "call", icon: <Phone size={20} aria-hidden />, label: t.call, href: `tel:+${a.customerPhone}` },
+        { key: "wa", icon: <MessageCircle size={20} aria-hidden />, label: t.writeWhatsApp, href: whatsAppLink(a.customerPhone) },
+      ]
+    : [];
+
+  return (
+    <Sheet title={a.customerName} dismissLabel={t.dismiss} onClose={onClose}>
+      <p className="text-[15px] leading-snug text-muted tabular-nums">
+        {copy.dayLong(date)} · {slot.time}-{endOf(slot.time)} · {a.source === "WHATSAPP" ? t.whatsapp : t.manual}
+      </p>
+
+      {rows.length > 0 && (
+        <div className="mt-5 overflow-hidden rounded-2xl border border-line">
+          {rows.map((row, i) => {
+            const inner = (
+              <>
+                <span className="grid h-9 w-9 place-items-center rounded-full bg-paper">{row.icon}</span>
+                <span className="flex-1 text-[16px] font-semibold">{row.label}</span>
+                <ChevronRight size={18} className="text-muted" aria-hidden />
+              </>
+            );
+            const className = cx("press flex h-14 w-full items-center gap-3 px-4 text-left", i > 0 && "border-t border-line");
+            return demo ? (
+              <button key={row.key} type="button" onClick={onDemoNotice} className={className}>
+                {inner}
+              </button>
+            ) : (
+              <a key={row.key} href={row.href} target={row.key === "wa" ? "_blank" : undefined} rel="noopener noreferrer" className={className}>
+                {inner}
+              </a>
+            );
+          })}
+        </div>
+      )}
+
+      {!slot.isPast && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => (confirming ? onCancel() : setConfirming(true))}
+          className={cx(
+            "press mt-6 h-14 w-full rounded-2xl text-[17px] font-semibold disabled:opacity-40",
+            confirming ? "bg-danger text-on-danger" : "border border-danger text-danger",
+          )}
+        >
+          {confirming ? t.confirmCancelBooking : t.cancelBooking}
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+function DaySheet({
+  copy,
+  day,
+  settings,
+  busy,
+  onClose,
+  onToggle,
+  onAdd,
+}: {
+  copy: Copy;
+  day: AgendaDay;
+  settings: Settings;
+  busy: boolean;
+  onClose: () => void;
+  onToggle: () => void;
+  onAdd: () => void;
+}) {
+  const t = copy.app;
+  const status = day.closed === "WEEKLY" ? t.closedWeekly : day.closed === "CLOSURE" ? t.closedClosure : t.openHours(settings.openTime, settings.closeTime);
+  return (
+    <Sheet title={copy.dayLong(day.date)} dismissLabel={t.dismiss} onClose={onClose}>
+      <p className="text-[15px] leading-snug text-muted">{status}</p>
+      {!day.closed && (
+        <PrimaryButton type="button" disabled={busy} onClick={onAdd}>
+          {t.newEntry}
+        </PrimaryButton>
+      )}
+      {day.closed !== "WEEKLY" && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onToggle}
+          className={cx(
+            "press h-14 w-full rounded-2xl text-[17px] font-semibold disabled:opacity-40",
+            day.closed ? "mt-6 bg-ink text-paper" : "mt-3 border border-line",
+          )}
+        >
+          {day.closed === "CLOSURE" ? t.openShop : t.closeShop}
+        </button>
+      )}
     </Sheet>
   );
 }
@@ -623,7 +873,7 @@ function TimeSelect({ label, value, options, onChange }: { label: string; value:
   const id = useId();
   return (
     <div>
-      <label htmlFor={id} className="block text-[15px] font-semibold">
+      <label htmlFor={id} className="block text-[13px] font-semibold tracking-wide text-muted uppercase">
         {label}
       </label>
       <div className="relative mt-2">
@@ -631,7 +881,7 @@ function TimeSelect({ label, value, options, onChange }: { label: string; value:
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="h-14 w-full appearance-none rounded-xl border border-line bg-paper pr-10 pl-4 text-[18px] font-semibold tabular-nums outline-none focus:border-ink"
+          className="h-14 w-full appearance-none rounded-2xl border border-line bg-paper pr-10 pl-4 text-[18px] font-semibold text-ink tabular-nums outline-none focus:border-ink"
         >
           {options.map((o) => (
             <option key={o} value={o}>
@@ -642,80 +892,6 @@ function TimeSelect({ label, value, options, onChange }: { label: string; value:
         <ChevronDown size={20} className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted" aria-hidden />
       </div>
     </div>
-  );
-}
-
-function RangeSheet({
-  copy,
-  settings,
-  date,
-  now,
-  busy,
-  onSubmit,
-  onClose,
-  failureText,
-}: {
-  copy: Copy;
-  settings: Settings;
-  date: string;
-  now: string;
-  busy: boolean;
-  onSubmit: (from: string, to: string) => Promise<ActionResult | null>;
-  onClose: () => void;
-  failureText: (result: Failed) => string;
-}) {
-  const t = copy.app;
-  const starts = slotTimes(settings);
-  const ends = [...starts.slice(1), settings.closeTime];
-  const nowAt = new Date(now);
-  const current = istanbulDate(nowAt) === date ? Math.floor(minutesOf(istanbulTime(nowAt)) / SLOT_MINUTES) * SLOT_MINUTES : -1;
-  const initialFrom = starts.find((s) => minutesOf(s) >= current) ?? starts[0];
-  const initialTo = ends.filter((e) => minutesOf(e) > minutesOf(initialFrom)).find((e) => minutesOf(e) >= minutesOf(initialFrom) + 120) ?? settings.closeTime;
-
-  const [from, setFrom] = useState(initialFrom);
-  const [to, setTo] = useState(initialTo);
-  const [error, setError] = useState<string | null>(null);
-  const endOptions = ends.filter((e) => minutesOf(e) > minutesOf(from));
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const result = await onSubmit(from, to);
-    if (result && !result.ok) setError(failureText(result));
-  };
-
-  return (
-    <Sheet title={t.rangeTitle} dismissLabel={t.dismiss} onClose={onClose}>
-      <form onSubmit={submit}>
-        <div className="grid grid-cols-2 gap-3">
-          <TimeSelect
-            label={t.rangeFrom}
-            value={from}
-            options={starts}
-            onChange={(value) => {
-              setFrom(value);
-              setError(null);
-              if (minutesOf(to) <= minutesOf(value)) setTo(timeOfMinutes(minutesOf(value) + SLOT_MINUTES));
-            }}
-          />
-          <TimeSelect
-            label={t.rangeTo}
-            value={to}
-            options={endOptions}
-            onChange={(value) => {
-              setTo(value);
-              setError(null);
-            }}
-          />
-        </div>
-        <p className="mt-3 text-[14px] text-muted">{t.rangeHint}</p>
-        {error && (
-          <p role="alert" className="mt-3 rounded-xl bg-[#fdecea] px-4 py-3 text-[15px] leading-snug font-medium text-danger">
-            {error}
-          </p>
-        )}
-        <PrimaryButton disabled={busy}>{t.rangeSubmit}</PrimaryButton>
-      </form>
-    </Sheet>
   );
 }
 
@@ -743,26 +919,24 @@ function SettingsSheet({ copy, settings, busy, onSubmit, onClose }: { copy: Copy
         />
         <TimeSelect label={t.closeTime} value={close} options={closeOptions} onChange={setClose} />
       </div>
-      <p className="mt-3 text-[14px] text-muted">{t.settingsHint}</p>
-      <fieldset className="mt-5">
-        <legend className="text-[15px] font-semibold">{t.weeklyOff}</legend>
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          {WEEK_ORDER.map((day) => {
-            const isOff = off.includes(day);
-            return (
-              <button
-                key={day}
-                type="button"
-                aria-pressed={isOff}
-                onClick={() => setOff(isOff ? off.filter((d) => d !== day) : [...off, day])}
-                className={cx("press h-12 rounded-xl border text-[15px] font-semibold", isOff ? "border-ink bg-ink text-white" : "border-line bg-card")}
-              >
-                {copy.weekdaysShort[day]}
-              </button>
-            );
-          })}
-        </div>
-      </fieldset>
+      <p className="mt-3 text-[14px] leading-snug text-muted">{t.settingsHint}</p>
+      <SectionLabel>{t.weeklyOff}</SectionLabel>
+      <div className="mt-2 grid grid-cols-4 gap-2">
+        {WEEK_ORDER.map((day) => {
+          const isOff = off.includes(day);
+          return (
+            <button
+              key={day}
+              type="button"
+              aria-pressed={isOff}
+              onClick={() => setOff(isOff ? off.filter((d) => d !== day) : [...off, day])}
+              className={cx("press h-12 rounded-xl text-[15px] font-semibold", isOff ? "bg-ink text-paper" : "border border-line bg-card")}
+            >
+              {copy.weekdaysShort[day]}
+            </button>
+          );
+        })}
+      </div>
       <PrimaryButton type="button" disabled={busy} onClick={() => onSubmit({ openTime: open, closeTime: close, closedWeekdays: off })}>
         {t.save}
       </PrimaryButton>

@@ -70,6 +70,42 @@ export async function getSchedule(repo: Repo, requestedDate: string | null, now:
   };
 }
 
+export interface AgendaDay {
+  date: string;
+  closed: ClosedReason;
+  slots: DaySlot[];
+}
+
+export interface AgendaView {
+  today: string;
+  now: string;
+  settings: Settings;
+  days: AgendaDay[];
+}
+
+/** The next STRIP_DAYS days in one read: what the barber's agenda screen shows. */
+export async function getAgenda(repo: Repo, now: Date, dayCount = STRIP_DAYS): Promise<AgendaView> {
+  const today = istanbulDate(now);
+  const last = addDays(today, dayCount - 1);
+  const [settings, closureList, appointments] = await Promise.all([
+    repo.getSettings(),
+    repo.listClosures(today, last),
+    repo.listConfirmed(toIso(today, "00:00"), toIso(addDays(last, 1), "00:00")),
+  ]);
+  const closures = new Set(closureList);
+  const byDate = groupByDate(appointments);
+  return {
+    today,
+    now: now.toISOString(),
+    settings,
+    days: Array.from({ length: dayCount }, (_, i) => {
+      const date = addDays(today, i);
+      const closed = closedReason(date, settings, closures);
+      return { date, closed, slots: buildDay(date, settings, byDate.get(date) ?? [], now, closed) };
+    }),
+  };
+}
+
 function slotHasPassed(date: string, time: string, now: Date) {
   return toInstant(date, time).getTime() + SLOT_MS <= now.getTime();
 }

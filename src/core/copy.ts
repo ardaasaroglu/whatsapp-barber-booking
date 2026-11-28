@@ -123,6 +123,27 @@ export interface AppCopy {
   rangeConflict: (list: string) => string;
   dateStrip: string;
   closedDay: string;
+  goToToday: string;
+  fabLabel: string;
+  newEntry: string;
+  modeBook: string;
+  modeClose: string;
+  dayLabel: string;
+  timeLabel: string;
+  rangeHelp: string;
+  selectTime: string;
+  closeOne: (time: string) => string;
+  closeRangeLabel: (from: string, to: string) => string;
+  noFreeTimes: string;
+  writeWhatsApp: string;
+  cancelBooking: string;
+  confirmCancelBooking: string;
+  openRange: string;
+  rangeOpened: string;
+  openHours: (from: string, to: string) => string;
+  weekRange: (from: string, to: string) => string;
+  weeklyOffShort: string;
+  closureShort: string;
   errors: Record<"INVALID" | "TAKEN" | "PAST" | "NOT_FOUND" | "INVALID_SETTINGS" | "RANGE" | "NETWORK" | "SERVER", string>;
 }
 
@@ -172,6 +193,10 @@ export interface Copy {
   /** "30 Kasım Pazartesi, saat 14:30" / "Monday 30 November at 14:30" */
   dateTime: (date: string, time: string) => string;
   stripLabel: (date: string, today: string) => { top: string; bottom: string };
+  /** "Kasım" / "November" */
+  monthName: (date: string) => string;
+  /** "30 Kasım" / "30 November" */
+  dayMonth: (date: string) => string;
   bot: BotCopy;
   app: AppCopy;
   demo: DemoCopy;
@@ -194,6 +219,8 @@ function trCopy(): Copy {
       top: date === today ? "Bugün" : date === addDays(today, 1) ? "Yarın" : c.daysShort[weekdayOf(date)],
       bottom: String(dayOfMonth(date)),
     }),
+    monthName: (date) => c.months[monthIndex(date)],
+    dayMonth: (date) => `${dayOfMonth(date)} ${c.months[monthIndex(date)]}`,
     bot: {
       greeting: (n) => (n ? `Merhaba ${n}! 👋` : "Merhaba! 👋"),
       pickDay: "Randevu için bir gün seçin.",
@@ -286,6 +313,27 @@ function trCopy(): Copy {
       rangeConflict: (list) => `Bu aralıkta randevu var: ${list}. Önce iptal etmelisin.`,
       dateStrip: "Günler",
       closedDay: "kapalı",
+      goToToday: "Bugüne git",
+      fabLabel: "Randevu ekle veya saat kapat",
+      newEntry: "Yeni",
+      modeBook: "Randevu",
+      modeClose: "Saat kapat",
+      dayLabel: "Gün",
+      timeLabel: "Saat",
+      rangeHelp: "Tek saat için bir kez dokun. Aralık için başlangıca ve bitişe dokun.",
+      selectTime: "Saat seç",
+      closeOne: (t) => `${t} kapat`,
+      closeRangeLabel: (a, b) => `${a}-${b} kapat`,
+      noFreeTimes: "Bu günde boş saat yok.",
+      writeWhatsApp: "WhatsApp'tan yaz",
+      cancelBooking: "Randevuyu iptal et",
+      confirmCancelBooking: "Emin misin? İptal et",
+      openRange: "Saatleri aç",
+      rangeOpened: "Saatler açıldı.",
+      openHours: (a, b) => `Açık ${a}-${b}`,
+      weekRange: (a, b) => `${a} - ${b}`,
+      weeklyOffShort: "Haftalık tatil",
+      closureShort: "Dükkan kapalı",
       errors: {
         INVALID: "Geçersiz istek.",
         TAKEN: "Bu saat dolu.",
@@ -359,6 +407,8 @@ function enCopy(): Copy {
       top: date === today ? "Today" : date === addDays(today, 1) ? "Tmrw" : c.daysShort[weekdayOf(date)],
       bottom: String(dayOfMonth(date)),
     }),
+    monthName: (date) => c.months[monthIndex(date)],
+    dayMonth: (date) => `${dayOfMonth(date)} ${c.months[monthIndex(date)]}`,
     bot: {
       greeting: (n) => (n ? `Hi ${n}! 👋` : "Hi! 👋"),
       pickDay: "Pick a day for your appointment.",
@@ -451,6 +501,27 @@ function enCopy(): Copy {
       rangeConflict: (list) => `There are bookings in this range: ${list}. Cancel them first.`,
       dateStrip: "Days",
       closedDay: "closed",
+      goToToday: "Go to today",
+      fabLabel: "Add a booking or close time",
+      newEntry: "New",
+      modeBook: "Booking",
+      modeClose: "Close time",
+      dayLabel: "Day",
+      timeLabel: "Time",
+      rangeHelp: "Tap once for one slot. For a range, tap the start and then the end.",
+      selectTime: "Pick a time",
+      closeOne: (t) => `Close ${t}`,
+      closeRangeLabel: (a, b) => `Close ${a}-${b}`,
+      noFreeTimes: "No free times this day.",
+      writeWhatsApp: "Message on WhatsApp",
+      cancelBooking: "Cancel booking",
+      confirmCancelBooking: "Sure? Cancel it",
+      openRange: "Open these times",
+      rangeOpened: "Times opened.",
+      openHours: (a, b) => `Open ${a}-${b}`,
+      weekRange: (a, b) => `${a} - ${b}`,
+      weeklyOffShort: "Weekly day off",
+      closureShort: "Shop closed",
       errors: {
         INVALID: "Invalid request.",
         TAKEN: "That slot is taken.",

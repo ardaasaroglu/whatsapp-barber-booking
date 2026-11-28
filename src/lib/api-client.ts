@@ -1,4 +1,4 @@
-import type { ScheduleView } from "@/core/service";
+import type { AgendaView, ScheduleView } from "@/core/service";
 import type { Appointment, Settings } from "@/core/types";
 
 export type ActionResult =
@@ -7,6 +7,7 @@ export type ActionResult =
 
 /** Everything the barber app needs. The live app talks HTTP; the demo talks to an in-browser store. */
 export interface ScheduleApi {
+  getAgenda(): Promise<AgendaView>;
   getSchedule(date: string | null): Promise<ScheduleView>;
   addBooking(date: string, time: string, name: string): Promise<ActionResult>;
   blockSlot(date: string, time: string): Promise<ActionResult>;
@@ -48,6 +49,11 @@ async function action(url: string, method: string, body: unknown): Promise<Actio
 
 export function createHttpApi(): ScheduleApi {
   return {
+    async getAgenda() {
+      const { response, data } = await request("/api/agenda");
+      if (!response.ok) throw new Error("Failed to load the agenda");
+      return data as AgendaView;
+    },
     async getSchedule(date) {
       const { response, data } = await request(`/api/schedule${date ? `?date=${encodeURIComponent(date)}` : ""}`);
       if (!response.ok) throw new Error("Failed to load the schedule");
@@ -76,7 +82,8 @@ export async function signIn(pin: string): Promise<{ ok: boolean; code?: string 
   }
 }
 
-/** WhatsApp deep link with a prefilled message, sent from the barber's own app (free, no template). */
-export function whatsAppLink(phone: string, message: string): string {
-  return `https://wa.me/${phone.replace(/\D/g, "")}?text=${encodeURIComponent(message)}`;
+/** WhatsApp deep link, optionally with a prefilled message, sent from the barber's own app (free, no template). */
+export function whatsAppLink(phone: string, message?: string): string {
+  const base = `https://wa.me/${phone.replace(/\D/g, "")}`;
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
 }

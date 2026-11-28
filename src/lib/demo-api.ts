@@ -9,6 +9,7 @@ const plain = (result: service.ServiceResult): ActionResult =>
 /** The barber app's API, served by the same use cases as the server, over an in-browser store. */
 export function createDemoApi(repo: MemoryRepo, locale: Locale): ScheduleApi {
   return {
+    getAgenda: () => service.getAgenda(repo, new Date()),
     getSchedule: (date) => service.getSchedule(repo, date, new Date()),
     addBooking: async (date, time, name) => plain(await service.addBooking(repo, { date, time, name }, new Date(), locale)),
     blockSlot: async (date, time) => plain(await service.blockSlot(repo, { date, time }, new Date(), locale)),
