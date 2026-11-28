@@ -51,7 +51,10 @@ export function buildDailyReport(input: ReportInput): { text: string; problems: 
         (bookings ? ` (${a.bookingsWhatsApp} WhatsApp, ${a.bookingsManual} by hand)` : "") +
         `, ${a.cancellations} cancelled`,
     );
-    lines.push(`• Bot: ${plural(a.messagesIn, "message")} in, ${plural(a.counts.wa_sent, "reply", "replies")} sent, ${a.counts.wa_failed} failed`);
+    lines.push(
+      `• Bot: ${plural(a.messagesIn, "message")} in, ${plural(a.counts.wa_sent, "reply", "replies")} sent, ${a.counts.wa_failed} failed` +
+        (a.counts.wa_limited ? `, ${plural(a.counts.wa_limited, "customer")} hit the monthly reply cap` : ""),
+    );
     lines.push(
       `• Sign-ins: ${a.counts.signin ? plural(a.counts.signin, "new device") : "none"}` +
         (a.counts.signin_failed ? `, ${plural(a.counts.signin_failed, "wrong PIN")}` : ""),

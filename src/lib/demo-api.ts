@@ -10,7 +10,6 @@ const plain = (result: service.ServiceResult): ActionResult =>
 export function createDemoApi(repo: MemoryRepo, locale: Locale): ScheduleApi {
   return {
     getAgenda: () => service.getAgenda(repo, new Date()),
-    getSchedule: (date) => service.getSchedule(repo, date, new Date()),
     addBooking: async (date, time, name) => plain(await service.addBooking(repo, { date, time, name }, new Date(), locale)),
     blockSlot: async (date, time) => plain(await service.blockSlot(repo, { date, time }, new Date(), locale)),
     blockRange: async (date, from, to) => plain(await service.blockRange(repo, { date, from, to }, new Date(), locale)),

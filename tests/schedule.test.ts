@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MemoryRepo } from "@/core/memory-repo";
-import { addBooking, blockRange, getSchedule, toggleClosure, updateSettings } from "@/core/service";
+import { addBooking, blockRange, getAgenda, toggleClosure, updateSettings } from "@/core/service";
 import { bookableTimes, slotTimes } from "@/core/slots";
 import { addDays, istanbulDate, istanbulTime, toIso, weekdayOf } from "@/core/time";
 import { DEFAULT_SETTINGS } from "@/core/types";
@@ -37,23 +37,28 @@ describe("slots", () => {
   });
 });
 
+/** One day of the agenda, the way the barber's app reads it. */
+const dayOf = async (repo: MemoryRepo, date: string) => {
+  const day = (await getAgenda(repo, MON_10)).days.find((d) => d.date === date);
+  if (!day) throw new Error(`${date} is outside the agenda`);
+  return day;
+};
+
 describe("barber schedule", () => {
-  it("returns the day, a 14-day strip and the weekly day off", async () => {
+  it("marks past slots, the current slot and the weekly day off", async () => {
     const repo = new MemoryRepo();
-    const view = await getSchedule(repo, null, MON_10);
-    expect(view.date).toBe("2026-11-30");
-    expect(view.strip).toHaveLength(14);
-    expect(view.strip.find((d) => d.date === "2026-12-06")?.closed).toBe("WEEKLY");
-    expect(view.slots.find((s) => s.time === "09:00")?.isPast).toBe(true);
-    expect(view.slots.find((s) => s.time === "10:00")?.isNow).toBe(true);
+    const today = await dayOf(repo, "2026-11-30");
+    expect(today.slots.find((s) => s.time === "09:00")?.isPast).toBe(true);
+    expect(today.slots.find((s) => s.time === "10:00")?.isNow).toBe(true);
+    expect((await dayOf(repo, "2026-12-06")).closed).toBe("WEEKLY");
   });
 
   it("still shows a booking that falls outside new opening hours", async () => {
     const repo = new MemoryRepo();
     await addBooking(repo, { date: "2026-12-01", time: "19:30", name: "Kerem" }, MON_10, "tr");
     await updateSettings(repo, { ...DEFAULT_SETTINGS, closeTime: "18:00" }, "tr");
-    const view = await getSchedule(repo, "2026-12-01", MON_10);
-    expect(view.slots.at(-1)).toMatchObject({ time: "19:30", status: "BOOKED" });
+    const day = await dayOf(repo, "2026-12-01");
+    expect(day.slots.at(-1)).toMatchObject({ time: "19:30", status: "BOOKED" });
   });
 
   it("names a free manual booking and refuses a taken or past slot", async () => {
@@ -70,8 +75,8 @@ describe("barber schedule", () => {
     await repo.createBlocks([toIso("2026-11-30", "15:00")]);
     const result = await blockRange(repo, { date: "2026-11-30", from: "14:00", to: "16:00" }, MON_10, "tr");
     expect(result).toMatchObject({ ok: true, blocked: 3 });
-    const view = await getSchedule(repo, "2026-11-30", MON_10);
-    expect(view.slots.filter((s) => s.status === "BLOCKED").map((s) => s.time)).toEqual(["14:00", "14:30", "15:00", "15:30"]);
+    const day = await dayOf(repo, "2026-11-30");
+    expect(day.slots.filter((s) => s.status === "BLOCKED").map((s) => s.time)).toEqual(["14:00", "14:30", "15:00", "15:30"]);
   });
 
   it("refuses to close a range over a customer booking and names it", async () => {
@@ -87,9 +92,9 @@ describe("barber schedule", () => {
     const repo = new MemoryRepo();
     await addBooking(repo, { date: "2026-12-02", time: "11:00", name: "Can" }, MON_10, "tr");
     expect(await toggleClosure(repo, "2026-12-02", "tr")).toMatchObject({ ok: true, closed: true });
-    const view = await getSchedule(repo, "2026-12-02", MON_10);
-    expect(view.closed).toBe("CLOSURE");
-    expect(view.slots.map((s) => s.status)).toEqual(["BOOKED"]);
+    const day = await dayOf(repo, "2026-12-02");
+    expect(day.closed).toBe("CLOSURE");
+    expect(day.slots.map((s) => s.status)).toEqual(["BOOKED"]);
     expect(await toggleClosure(repo, "2026-12-02", "tr")).toMatchObject({ ok: true, closed: false });
   });
 

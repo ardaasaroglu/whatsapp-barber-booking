@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { BotReply, InboundEvent, MessageContent, OutboundMessage } from "@/core/bot";
 import { clamp, WA_LIMITS } from "@/core/limits";
+import { OUTBOUND_TIMEOUT_MS, outboundError } from "./http";
 
 /**
  * Meta WhatsApp Cloud API adapter: webhook parsing, signature check and sending.
@@ -144,16 +145,24 @@ export type SendResult = { ok: true } | { ok: false; error: string };
 export async function sendReply(
   reply: BotReply,
   settings: { accessToken?: string; phoneNumberId?: string; graphVersion: string },
+  timeoutMs = OUTBOUND_TIMEOUT_MS,
 ): Promise<SendResult> {
   if (!settings.accessToken || !settings.phoneNumberId) {
     console.warn("[whatsapp] WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing; reply not sent");
     return { ok: false, error: "WhatsApp is not configured" };
   }
-  const response = await fetch(`https://graph.facebook.com/${settings.graphVersion}/${settings.phoneNumberId}/messages`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${settings.accessToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify(toGraphBody(reply)),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`https://graph.facebook.com/${settings.graphVersion}/${settings.phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${settings.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(toGraphBody(reply)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    console.error("[whatsapp] send failed", error);
+    return { ok: false, error: outboundError("Meta", error, timeoutMs) };
+  }
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     console.error("[whatsapp] send failed", response.status, body);

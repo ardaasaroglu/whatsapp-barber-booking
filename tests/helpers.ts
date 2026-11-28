@@ -6,7 +6,7 @@ import { MemoryRepo } from "@/core/memory-repo";
 import type { Repo } from "@/core/repo";
 import type { Locale } from "@/core/types";
 import { PgRepo } from "@/server/pg-repo";
-import { SCHEMA_SQL } from "@/server/schema";
+import { migrate } from "@/server/schema";
 
 /** Monday 30 November 2026, 10:00 in Istanbul. Sunday is the weekly day off. */
 export const MON_10 = new Date("2026-11-30T07:00:00Z");
@@ -14,8 +14,9 @@ export const minutes = (at: Date, n: number) => new Date(at.getTime() + n * 60_0
 
 export async function pgliteRepo(): Promise<PgRepo> {
   const db = new PGlite();
-  await db.exec(SCHEMA_SQL);
-  return new PgRepo(async (text, params = []) => (await db.query<Record<string, unknown>>(text, params)).rows);
+  const run = async (text: string, params: unknown[] = []) => (await db.query<Record<string, unknown>>(text, params)).rows;
+  await migrate(run);
+  return new PgRepo(run);
 }
 
 export const repoFactories: Array<[string, () => Promise<Repo>]> = [

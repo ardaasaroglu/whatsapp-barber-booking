@@ -1,4 +1,4 @@
-import type { AgendaView, ScheduleView } from "@/core/service";
+import type { AgendaView } from "@/core/service";
 import type { Appointment, Settings } from "@/core/types";
 
 export type ActionResult =
@@ -8,7 +8,6 @@ export type ActionResult =
 /** Everything the barber app needs. The live app talks HTTP; the demo talks to an in-browser store. */
 export interface ScheduleApi {
   getAgenda(): Promise<AgendaView>;
-  getSchedule(date: string | null): Promise<ScheduleView>;
   addBooking(date: string, time: string, name: string): Promise<ActionResult>;
   blockSlot(date: string, time: string): Promise<ActionResult>;
   blockRange(date: string, from: string, to: string): Promise<ActionResult>;
@@ -53,11 +52,6 @@ export function createHttpApi(): ScheduleApi {
       const { response, data } = await request("/api/agenda");
       if (!response.ok) throw new Error("Failed to load the agenda");
       return data as AgendaView;
-    },
-    async getSchedule(date) {
-      const { response, data } = await request(`/api/schedule${date ? `?date=${encodeURIComponent(date)}` : ""}`);
-      if (!response.ok) throw new Error("Failed to load the schedule");
-      return data as ScheduleView;
     },
     addBooking: (date, time, name) => action("/api/slots", "POST", { action: "book", date, time, name }),
     blockSlot: (date, time) => action("/api/slots", "POST", { action: "block", date, time }),

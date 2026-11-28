@@ -7,14 +7,10 @@ import type { NextRequest } from "next/server";
  * Home Screen apps their own cookie jar.)
  *
  * Production rules: the PIN must be 6+ digits and AUTH_SECRET 16+ characters, or sign-in stays
- * off. 5 wrong PINs within an hour lock sign-in until the oldest of them is an hour old;
- * a correct PIN clears the count. That caps guessing at 5 tries an hour: a 6-digit PIN would
- * take about 11 years on average. (5 tries per 5 minutes would allow 60 an hour.)
+ * off. Guessing is rate limited in rate-limits.ts: 5 tries an hour per client, 200 a day in all.
  */
 export const AUTH_COOKIE = "barber_auth";
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 365;
-export const LOGIN_WINDOW_MINUTES = 60;
-export const LOGIN_MAX_FAILURES = 5;
 export const MIN_PIN_LENGTH = 6;
 export const MIN_SECRET_LENGTH = 16;
 

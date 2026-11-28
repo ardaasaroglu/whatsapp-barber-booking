@@ -1,4 +1,4 @@
-import { LOG_KINDS, RETENTION_DAYS, type Activity, type BookResult, type CreateResult, type LogKind, type Repo } from "./repo";
+import { LOG_KINDS, RETENTION_DAYS, type Activity, type BookResult, type CreateResult, type LogKind, type MessageKind, type Repo } from "./repo";
 import { DEFAULT_SETTINGS, type Appointment, type Contact, type NewAppointment, type Settings } from "./types";
 
 const iso = (value: string) => new Date(value).toISOString();
@@ -10,8 +10,8 @@ export class MemoryRepo implements Repo {
   private closures = new Set<string>();
   private appointments: Appointment[] = [];
   private contacts = new Map<string, Contact>();
-  private processed = new Map<string, string>();
-  private loginFailures: string[] = [];
+  private processed = new Map<string, { at: string; kind: MessageKind }>();
+  private limits = new Map<string, { hits: number; expiresAt: string }>();
   private cancelledAt = new Map<string, string>();
   private logLines: { at: string; kind: LogKind; detail: string }[] = [];
   private listeners = new Set<() => void>();
@@ -133,9 +133,9 @@ export class MemoryRepo implements Repo {
     return { ok: true, appointment: copyOf(appointment), replaced: replaced.map(copyOf) };
   }
 
-  async markMessageProcessed(messageId: string) {
+  async markMessageProcessed(messageId: string, kind: MessageKind = "message") {
     if (this.processed.has(messageId)) return false;
-    this.processed.set(messageId, new Date().toISOString());
+    this.processed.set(messageId, { at: new Date().toISOString(), kind });
     return true;
   }
 
@@ -153,17 +153,31 @@ export class MemoryRepo implements Repo {
     this.contacts.set(contact.senderId, copyOf(contact));
   }
 
-  async countLoginFailures(sinceIso: string) {
-    const since = iso(sinceIso);
-    return this.loginFailures.filter((at) => at >= since).length;
+  async forgetSender(senderId: string, phone: string | null) {
+    const theirs = (a: Appointment) => a.type === "BOOKING" && (a.waSenderId === senderId || (phone !== null && a.customerPhone === phone));
+    const gone = this.appointments.filter(theirs);
+    for (const a of gone) this.cancelledAt.delete(a.id);
+    this.appointments = this.appointments.filter((a) => !theirs(a));
+    for (const [id, contact] of this.contacts) {
+      if (id === senderId || (phone !== null && contact.phone === phone)) this.contacts.delete(id);
+    }
+    if (gone.length) this.changed();
+    return gone.length;
   }
 
-  async recordLoginFailure() {
-    this.loginFailures.push(new Date().toISOString());
+  async hit(key: string, expiresAtIso: string) {
+    const counter = this.limits.get(key) ?? { hits: 0, expiresAt: iso(expiresAtIso) };
+    counter.hits += 1;
+    this.limits.set(key, counter);
+    return counter.hits;
   }
 
-  async clearLoginFailures() {
-    this.loginFailures = [];
+  async countHits(key: string) {
+    return this.limits.get(key)?.hits ?? 0;
+  }
+
+  async clearHits(key: string) {
+    this.limits.delete(key);
   }
 
   async log(kind: LogKind, detail?: string) {
@@ -180,7 +194,7 @@ export class MemoryRepo implements Repo {
       bookingsWhatsApp: bookings.filter((a) => a.source === "WHATSAPP" && a.createdAt > since).length,
       bookingsManual: bookings.filter((a) => a.source === "BARBER" && a.createdAt > since).length,
       cancellations: bookings.filter((a) => a.status === "CANCELLED" && (this.cancelledAt.get(a.id) ?? "") > since).length,
-      messagesIn: [...this.processed.values()].filter((at) => at > since).length,
+      messagesIn: [...this.processed.values()].filter((p) => p.kind === "message" && p.at > since).length,
       counts,
       sentThisMonth: this.logLines.filter((l) => l.kind === "wa_sent" && l.at > monthStart).length,
       latestProblems: recent
@@ -201,11 +215,16 @@ export class MemoryRepo implements Repo {
       return kept;
     };
     this.logLines = keep(this.logLines, (l) => l.at >= before(RETENTION_DAYS.log));
-    this.loginFailures = keep(this.loginFailures, (at) => at >= before(RETENTION_DAYS.loginFailures));
     this.appointments = keep(this.appointments, (a) => a.type !== "BLOCKED" || a.startTime >= before(RETENTION_DAYS.pastClosedTime));
-    for (const [id, at] of this.processed) {
-      if (at < before(RETENTION_DAYS.messageIds)) {
+    for (const [id, p] of this.processed) {
+      if (p.at < before(RETENTION_DAYS.messageIds)) {
         this.processed.delete(id);
+        removed += 1;
+      }
+    }
+    for (const [key, counter] of this.limits) {
+      if (counter.expiresAt < new Date(now).toISOString()) {
+        this.limits.delete(key);
         removed += 1;
       }
     }

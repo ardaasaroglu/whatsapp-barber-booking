@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { SCHEMA_MARKER_TABLE, SCHEMA_SQL, SCHEMA_STATEMENTS } from "./schema";
+import { migrate } from "./schema";
 
 /** A parameterized query: SQL text with $1, $2 ... placeholders. Returns rows. */
 export type Sql = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
@@ -10,6 +10,9 @@ let sqlPromise: Promise<Sql> | undefined;
  * Neon (serverless Postgres over HTTP) when DATABASE_URL is set.
  * Otherwise, in development only, PGlite: real Postgres compiled to WebAssembly, stored in ./.data,
  * so `npm run dev` works with zero setup.
+ *
+ * Either way the schema is migrated before the first query, so a deploy needs no manual step.
+ * Once a database is up to date that costs one cheap query per cold start.
  */
 export function getSql(): Promise<Sql> {
   sqlPromise ??= createSql().catch((error: unknown) => {
@@ -25,42 +28,27 @@ async function createSql(): Promise<Sql> {
     const { neon } = await import("@neondatabase/serverless");
     const sql = neon(url);
     const run: Sql = (text, params = []) => sql.query(text, params) as Promise<Record<string, unknown>[]>;
-    await ensureSchema(run);
+    await migrate(run);
     return run;
   }
   if (process.env.NODE_ENV === "production") {
     throw new Error("DATABASE_URL is not set. Add your Neon connection string to the environment.");
   }
-  const db = await localDatabase();
-  return async (text, params = []) => (await db.query<Record<string, unknown>>(text, params)).rows;
+  return localDatabase();
 }
 
-/**
- * Creates the tables on a fresh database, so a deploy needs no manual migration step.
- * One cheap query per cold start once the schema exists. (npm run db:migrate does the same by hand.)
- */
-async function ensureSchema(run: Sql) {
-  const ready = async () => Boolean((await run(`SELECT to_regclass('${SCHEMA_MARKER_TABLE}') IS NOT NULL AS ready`))[0]?.ready);
-  if (await ready()) return;
-  try {
-    for (const statement of SCHEMA_STATEMENTS) await run(statement);
-  } catch (error) {
-    if (!(await ready())) throw error; // another instance may have migrated at the same moment
-  }
-}
+const globalForDb = globalThis as typeof globalThis & { __pglite?: Promise<Sql> };
 
-type PGliteInstance = import("@electric-sql/pglite").PGlite;
-const globalForDb = globalThis as typeof globalThis & { __pglite?: Promise<PGliteInstance> };
-
-function localDatabase(): Promise<PGliteInstance> {
+function localDatabase(): Promise<Sql> {
   globalForDb.__pglite ??= (async () => {
     const { PGlite } = await import("@electric-sql/pglite");
     const dir = process.env.PGLITE_DIR || "./.data/pglite";
     mkdirSync(dir, { recursive: true });
     const db = new PGlite(dir);
     await db.waitReady;
-    await db.exec(SCHEMA_SQL);
-    return db;
+    const run: Sql = async (text, params = []) => (await db.query<Record<string, unknown>>(text, params)).rows;
+    await migrate(run);
+    return run;
   })().catch((error: unknown) => {
     globalForDb.__pglite = undefined;
     throw error;

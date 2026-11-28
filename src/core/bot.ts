@@ -16,6 +16,7 @@ import type { Appointment, Locale } from "./types";
  * • When the barber writes to a customer by hand, the bot makes no unprompted reply for 30 minutes.
  * • One reply per customer message. Notices ("that time was just taken") ride in the next list's text.
  * • Webhooks are processed at most once per message id.
+ * • "verilerimi sil" (delete my data) asks once, then erases the customer's bookings and contact.
  */
 
 export const CONVERSATION_GAP_HOURS = 6;
@@ -85,7 +86,7 @@ export async function handleEvent(
   options: { locale: Locale; now?: Date },
 ): Promise<BotResult> {
   const now = options.now ?? new Date();
-  if (!(await repo.markMessageProcessed(event.messageId))) return { outcome: "duplicate", replies: [] };
+  if (!(await repo.markMessageProcessed(event.messageId, event.kind))) return { outcome: "duplicate", replies: [] };
   if (event.kind === "echo") return handleEcho(repo, event, now);
 
   const previous =
@@ -101,14 +102,19 @@ export async function handleEvent(
   const ctx: Ctx = { repo, copy: COPY[options.locale], now, today: istanbulDate(now), senderId: event.senderId, phone, name };
   const { content } = event;
   const barberInChat = pausedUntil !== null && Date.parse(pausedUntil) > now.getTime();
-  const explicit = content.type === "reply" || (content.type === "text" && hasKeyword(content.text, ctx.copy.bot.keywords));
+  const wantsDeletion = content.type === "text" && hasKeyword(content.text, ctx.copy.bot.forgetKeywords);
+  const explicit = wantsDeletion || content.type === "reply" || (content.type === "text" && hasKeyword(content.text, ctx.copy.bot.keywords));
 
   if (!explicit) {
     if (barberInChat) return { outcome: "paused", replies: [] };
     if (!newConversation) return { outcome: "quiet", replies: [] };
   }
 
-  const message = content.type === "reply" ? await onTap(ctx, content.id) : await entry(ctx, newConversation && !barberInChat);
+  const message = wantsDeletion
+    ? deletionPrompt(ctx)
+    : content.type === "reply"
+      ? await onTap(ctx, content.id)
+      : await entry(ctx, newConversation && !barberInChat);
   return { outcome: "replied", replies: [{ senderId: ctx.senderId, phone: ctx.phone, message }] };
 }
 
@@ -127,6 +133,14 @@ async function handleEcho(repo: Repo, event: Extract<InboundEvent, { kind: "echo
     });
   }
   return { outcome: "takeover", replies: [] };
+}
+
+/** "verilerimi sil" or a tap on its confirmation. The server gives these their own reply budget. */
+export function isDeletionRequest(event: InboundEvent, locale: Locale): boolean {
+  if (event.kind !== "message") return false;
+  const { content } = event;
+  if (content.type === "reply") return content.id.startsWith("fgt:");
+  return content.type === "text" && hasKeyword(content.text, COPY[locale].bot.forgetKeywords);
 }
 
 /** Lower-case and strip Turkish accents so "İPTAL", "iptal" and "Değiştir" all match. */
@@ -238,7 +252,27 @@ async function onTap(ctx: Ctx, id: string): Promise<OutboundMessage> {
   }
   if (id === "chg") return dayList(ctx, [ctx.copy.bot.changeIntro]);
   if (id.startsWith("cxl:")) return cancel(ctx, id.slice(4));
+  if (id === "fgt:yes") return forget(ctx);
+  if (id === "fgt:no") return entry(ctx, false, ctx.copy.bot.forgetKept);
   return entry(ctx, false);
+}
+
+/** The privacy notice promises deletion on request: the customer asks here and confirms with one tap. */
+function deletionPrompt(ctx: Ctx): OutboundMessage {
+  const { copy } = ctx;
+  return {
+    type: "buttons",
+    body: copy.bot.forgetPrompt,
+    buttons: [
+      { id: "fgt:yes", title: copy.bot.forgetYes },
+      { id: "fgt:no", title: copy.bot.forgetNo },
+    ],
+  };
+}
+
+async function forget(ctx: Ctx): Promise<OutboundMessage> {
+  await ctx.repo.forgetSender(ctx.senderId, ctx.phone);
+  return { type: "text", body: ctx.copy.bot.forgotten };
 }
 
 /** Step 3: atomic booking. The unique index on confirmed slots settles any race. */

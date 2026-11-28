@@ -4,6 +4,7 @@ import type { Activity } from "@/core/repo";
 import { sendAlert } from "@/server/alerts";
 import { safeEqual } from "@/server/auth";
 import { config, getRepo } from "@/server/config";
+import { OUTBOUND_TIMEOUT_MS, outboundError } from "@/server/http";
 import { errorText } from "@/server/log";
 
 /**
@@ -41,12 +42,13 @@ export async function GET(request: NextRequest) {
     try {
       const response = await fetch(`https://graph.facebook.com/${graphVersion}/${phoneNumberId}?fields=id`, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
       });
       whatsapp = response.ok
         ? { state: "ok" }
         : { state: "failed", error: `Meta answered ${response.status}. Check the access token and phone number id.` };
     } catch (error) {
-      whatsapp = { state: "failed", error: errorText(error) };
+      whatsapp = { state: "failed", error: outboundError("Meta", error) };
     }
   }
 

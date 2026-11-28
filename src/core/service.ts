@@ -15,59 +15,9 @@ export type Failure = { ok: false; status: number; code: ErrorCode; message: str
 export type Success<T extends object = object> = { ok: true; message?: string } & T;
 export type ServiceResult<T extends object = object> = Success<T> | Failure;
 
-export interface StripDay {
-  date: string;
-  bookings: number;
-  closed: ClosedReason;
-}
-
-export interface ScheduleView {
-  date: string;
-  today: string;
-  now: string;
-  settings: Settings;
-  closed: ClosedReason;
-  slots: DaySlot[];
-  strip: StripDay[];
-}
-
 function fail(status: number, code: ErrorCode, locale: Locale, message?: string): Failure {
   const copy = COPY[locale].app;
   return { ok: false, status, code, message: message ?? (code === "CONFLICT" ? copy.errors.TAKEN : copy.errors[code]) };
-}
-
-export async function getSchedule(repo: Repo, requestedDate: string | null, now: Date): Promise<ScheduleView> {
-  const today = istanbulDate(now);
-  const date = requestedDate && isValidDate(requestedDate) ? requestedDate : today;
-  const stripEnd = addDays(today, STRIP_DAYS - 1);
-  const first = date < today ? date : today;
-  const last = date > stripEnd ? date : stripEnd;
-
-  const [settings, closureList, appointments] = await Promise.all([
-    repo.getSettings(),
-    repo.listClosures(first, last),
-    repo.listConfirmed(toIso(first, "00:00"), toIso(addDays(last, 1), "00:00")),
-  ]);
-  const closures = new Set(closureList);
-  const byDate = groupByDate(appointments);
-  const closed = closedReason(date, settings, closures);
-
-  return {
-    date,
-    today,
-    now: now.toISOString(),
-    settings,
-    closed,
-    slots: buildDay(date, settings, byDate.get(date) ?? [], now, closed),
-    strip: Array.from({ length: STRIP_DAYS }, (_, i) => {
-      const d = addDays(today, i);
-      return {
-        date: d,
-        bookings: (byDate.get(d) ?? []).filter((a) => a.type === "BOOKING").length,
-        closed: closedReason(d, settings, closures),
-      };
-    }),
-  };
 }
 
 export interface AgendaDay {

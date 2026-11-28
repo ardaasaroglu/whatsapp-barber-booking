@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { parseWebhook, toGraphBody, toGraphMessage, verifySignature } from "@/server/whatsapp";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseWebhook, sendReply, toGraphBody, toGraphMessage, verifySignature } from "@/server/whatsapp";
 
 const envelope = (field: string, value: object) => ({
   object: "whatsapp_business_account",
@@ -101,6 +101,25 @@ describe("Graph API payloads", () => {
       type: "interactive",
       interactive: { type: "button", body: { text: "Booked" }, action: { buttons: [{ type: "reply", reply: { id: "chg", title: "Change time" } }] } },
     });
+  });
+});
+
+describe("sending", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const settings = { accessToken: "token", phoneNumberId: "123", graphVersion: "v26.0" };
+  const reply = { senderId: "US.1", phone: "905551112233", message: { type: "text" as const, body: "hi" } };
+
+  it("gives up on a hung call instead of holding the webhook open", async () => {
+    // A fetch that never answers on its own: only the abort signal ends it.
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal?.reason))));
+    expect(await sendReply(reply, settings, 50)).toEqual({ ok: false, error: "Meta did not answer within 0.05 s" });
+  });
+
+  it("reports Meta's own error message", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: { message: "Invalid OAuth access token" } }, { status: 401 }));
+    expect(await sendReply(reply, settings)).toEqual({ ok: false, error: "Meta answered 401: Invalid OAuth access token" });
   });
 });
 

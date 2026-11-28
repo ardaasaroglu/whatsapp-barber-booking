@@ -1,9 +1,10 @@
 /**
- * Creates or updates the tables on Neon. Safe to run more than once.
+ * Applies pending migrations on Neon by hand. The app does the same on its first request after a
+ * deploy, so this is optional. Safe to run more than once.
  *   DATABASE_URL=... npm run db:migrate      (or put DATABASE_URL in .env.local)
  */
 import { neon } from "@neondatabase/serverless";
-import { SCHEMA_STATEMENTS } from "../src/server/schema.ts";
+import { migrate, schemaVersion } from "../src/server/schema.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -12,5 +13,7 @@ if (!url) {
 }
 
 const sql = neon(url);
-for (const statement of SCHEMA_STATEMENTS) await sql.query(statement);
-console.log(`Schema is up to date (${SCHEMA_STATEMENTS.length} statements).`);
+const run = (text: string, params: unknown[] = []) => sql.query(text, params) as Promise<Record<string, unknown>[]>;
+const applied = await migrate(run);
+const version = await schemaVersion(run);
+console.log(applied.length ? `Applied migrations ${applied.join(", ")}. Schema version ${version}.` : `Schema is up to date (version ${version}).`);

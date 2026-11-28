@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isDeletionRequest } from "@/core/bot";
 import { MemoryRepo } from "@/core/memory-repo";
 import { toIso } from "@/core/time";
 import { buttonsOf, CUSTOMER, echo, media, minutes, MON_10, only, rowsOf, send, tap, text } from "./helpers";
@@ -166,5 +167,40 @@ describe("WhatsApp bot", () => {
     only(await send(repo, tap("d:2026-12-02"), MON_10, "en"));
     const confirmation = only(await send(repo, tap("t:2026-12-02T09:00"), MON_10, "en"));
     expect(confirmation.type === "buttons" && confirmation.body).toContain("You're booked");
+  });
+});
+
+describe("deletion on request (the privacy notice's promise)", () => {
+  it("asks once, then deletes the customer's bookings and contact", async () => {
+    const repo = new MemoryRepo();
+    only(await send(repo, tap("t:2026-12-01T11:00")));
+
+    const prompt = only(await send(repo, text("Verilerimi silin lütfen"), minutes(MON_10, 1)));
+    expect(prompt.type === "buttons" && prompt.body).toContain("silinsin mi?");
+    expect(buttonsOf(prompt).map((b) => b.id)).toEqual(["fgt:yes", "fgt:no"]);
+    expect(await repo.findActiveBooking(CUSTOMER.senderId, MON_10.toISOString())).not.toBeNull(); // nothing gone yet
+
+    const done = only(await send(repo, tap("fgt:yes"), minutes(MON_10, 2)));
+    expect(done).toEqual({ type: "text", body: expect.stringContaining("Kayıtlarınız silindi") });
+    expect(await repo.findActiveBooking(CUSTOMER.senderId, MON_10.toISOString())).toBeNull();
+    expect(await repo.getContact(CUSTOMER.senderId)).toBeNull();
+  });
+
+  it("keeps everything when the customer changes their mind", async () => {
+    const repo = new MemoryRepo();
+    only(await send(repo, tap("t:2026-12-01T11:00")));
+    only(await send(repo, text("verilerimi sil"), minutes(MON_10, 1)));
+    const kept = only(await send(repo, tap("fgt:no"), minutes(MON_10, 2)));
+    expect(kept.type === "buttons" && kept.body).toContain("Tamam, kayıtlarınız duruyor.");
+    expect(await repo.findActiveBooking(CUSTOMER.senderId, MON_10.toISOString())).not.toBeNull();
+  });
+
+  it("answers even while the barber is in the chat, in either language", async () => {
+    const repo = new MemoryRepo();
+    await send(repo, echo());
+    expect(buttonsOf(only(await send(repo, text("delete my data"), minutes(MON_10, 1)))).map((b) => b.id)).toEqual(["fgt:yes", "fgt:no"]);
+    expect(isDeletionRequest(text("Verilerimi sil"), "en")).toBe(true);
+    expect(isDeletionRequest(tap("fgt:yes"), "tr")).toBe(true);
+    expect(isDeletionRequest(text("randevu"), "tr")).toBe(false);
   });
 });

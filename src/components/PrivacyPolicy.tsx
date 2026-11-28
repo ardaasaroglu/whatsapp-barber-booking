@@ -27,11 +27,11 @@ const CONTENT: Record<Locale, { title: string; updated: string; sections: Array<
       },
       {
         heading: "Saklama süresi",
-        body: "Randevu kayıtları dükkânın randevu geçmişi için gerektiği kadar saklanır. Talep etmeniz hâlinde silinir.",
+        body: "Randevu kayıtları dükkânın randevu geçmişi için gerektiği kadar saklanır. Bu WhatsApp hattına “verilerimi sil” yazıp onaylarsanız randevularınız, adınız ve numaranız hemen silinir. Mesaj kimlikleri gibi teknik kayıtlar 30 gün içinde kendiliğinden silinir.",
       },
       {
         heading: "Haklarınız",
-        body: "KVKK madde 11 kapsamında verilerinizin işlenip işlenmediğini öğrenme, düzeltilmesini veya silinmesini isteme haklarına sahipsiniz. Talepleriniz için bu WhatsApp hattına yazmanız yeterlidir.",
+        body: "KVKK madde 11 kapsamında verilerinizin işlenip işlenmediğini öğrenme, düzeltilmesini veya silinmesini isteme haklarına sahipsiniz. Silme için “verilerimi sil” yazmanız, diğer talepleriniz için bu WhatsApp hattına yazmanız yeterlidir.",
       },
     ],
   },
@@ -57,11 +57,11 @@ const CONTENT: Record<Locale, { title: string; updated: string; sections: Array<
       },
       {
         heading: "Retention",
-        body: "Booking records are kept as long as the shop needs its appointment history, and deleted when you ask.",
+        body: "Booking records are kept as long as the shop needs its appointment history. Write “delete my data” to this WhatsApp number and confirm, and your bookings, name and number are deleted at once. Technical records such as message IDs expire within 30 days.",
       },
       {
         heading: "Your rights",
-        body: "You can ask what we hold about you, and have it corrected or deleted. Just write to this WhatsApp number.",
+        body: "You can ask what we hold about you, and have it corrected or deleted. To delete, write “delete my data”; for anything else, just write to this WhatsApp number.",
       },
     ],
   },

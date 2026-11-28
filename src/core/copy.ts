@@ -62,6 +62,13 @@ export interface BotCopy {
   defaultCustomerName: string;
   /** Lower-case, accent-free words that wake the bot mid-conversation. */
   keywords: string[];
+  /** Lower-case, accent-free phrases asking to delete the customer's data. Each language lists the other's too. */
+  forgetKeywords: string[];
+  forgetPrompt: string;
+  forgetYes: string;
+  forgetNo: string;
+  forgotten: string;
+  forgetKept: string;
 }
 
 export interface AppCopy {
@@ -260,6 +267,12 @@ function trCopy(): Copy {
       alreadyCancelled: "Bu randevu zaten iptal edilmiş.",
       defaultCustomerName: "WhatsApp müşterisi",
       keywords: ["randevu", "iptal", "degistir", "menu"],
+      forgetKeywords: ["verilerimi sil", "bilgilerimi sil", "kayitlarimi sil", "delete my data"],
+      forgetPrompt: "Randevularınız, adınız ve numaranız bu sistemden silinsin mi? Yaklaşan bir randevunuz varsa o da iptal olur.",
+      forgetYes: "Evet, sil",
+      forgetNo: "Vazgeç",
+      forgotten: "🗑️ Kayıtlarınız silindi. Yeniden randevu almak için istediğiniz zaman yazabilirsiniz.",
+      forgetKept: "Tamam, kayıtlarınız duruyor.",
     },
     app: {
       free: "Boş",
@@ -313,7 +326,7 @@ function trCopy(): Copy {
       pinLabel: "PIN",
       pinSubmit: "Giriş yap",
       pinWrong: "PIN yanlış.",
-      pinLocked: "Çok fazla yanlış deneme. Bir saat içinde tekrar dene.",
+      pinLocked: "Çok fazla deneme. Biraz sonra tekrar dene.",
       pinNotConfigured: "Sunucu ayarı eksik: en az 6 haneli BARBER_PIN ve AUTH_SECRET gerekli.",
       pinHint: "PIN'inle giriş yap.",
       pinStays: "Bu telefonda bir yıl açık kalır.",
@@ -456,6 +469,12 @@ function enCopy(): Copy {
       alreadyCancelled: "That booking was already cancelled.",
       defaultCustomerName: "WhatsApp customer",
       keywords: ["book", "appointment", "cancel", "change", "reschedule", "menu"],
+      forgetKeywords: ["delete my data", "erase my data", "verilerimi sil"],
+      forgetPrompt: "Delete your bookings, name and number from this system? An upcoming booking is cancelled too.",
+      forgetYes: "Yes, delete",
+      forgetNo: "Keep them",
+      forgotten: "🗑️ Your data is deleted. Write any time to book again.",
+      forgetKept: "OK, nothing was deleted.",
     },
     app: {
       free: "Free",
@@ -509,7 +528,7 @@ function enCopy(): Copy {
       pinLabel: "PIN",
       pinSubmit: "Sign in",
       pinWrong: "Wrong PIN.",
-      pinLocked: "Too many wrong PINs. Try again within an hour.",
+      pinLocked: "Too many tries. Try again later.",
       pinNotConfigured: "Server setup incomplete: a 6+ digit BARBER_PIN and an AUTH_SECRET are required.",
       pinHint: "Sign in with your PIN.",
       pinStays: "Stays signed in on this phone for a year.",

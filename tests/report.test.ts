@@ -9,7 +9,7 @@ const quiet: Activity = {
   bookingsManual: 2,
   cancellations: 1,
   messagesIn: 23,
-  counts: { error: 0, signin: 0, signin_failed: 0, wa_sent: 18, wa_failed: 0 },
+  counts: { error: 0, signin: 0, signin_failed: 0, wa_sent: 18, wa_failed: 0, wa_limited: 0 },
   sentThisMonth: 312,
   latestProblems: [],
 };
@@ -41,6 +41,13 @@ describe("daily report", () => {
     expect(text).toContain("   14:03 send failed: Meta answered 401: token expired");
     expect(text).toContain("• Sign-ins: 1 new device");
     expect(text).toContain("Close to the free limit");
+  });
+
+  it("names customers who used up their monthly replies, without counting it as a problem", () => {
+    const capped: Activity = { ...quiet, counts: { ...quiet.counts, wa_limited: 1 } };
+    const { text, problems } = buildDailyReport({ shopName: "Berber", now: NOW, database: { ok: true, ms: 90 }, whatsapp: { state: "ok" }, activity: capped });
+    expect(problems).toBe(0);
+    expect(text).toContain("• Bot: 23 messages in, 18 replies sent, 0 failed, 1 customer hit the monthly reply cap");
   });
 
   it("still reports when the database is down", () => {

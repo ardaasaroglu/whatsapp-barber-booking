@@ -1,4 +1,4 @@
-import { LOG_KINDS, RETENTION_DAYS, type Activity, type BookResult, type CreateResult, type LogKind, type Repo } from "@/core/repo";
+import { LOG_KINDS, RETENTION_DAYS, type Activity, type BookResult, type CreateResult, type LogKind, type MessageKind, type Repo } from "@/core/repo";
 import { DEFAULT_SETTINGS, type Appointment, type Contact, type NewAppointment, type Settings } from "@/core/types";
 import type { Sql } from "./db";
 
@@ -174,10 +174,10 @@ export class PgRepo implements Repo {
     }
   }
 
-  async markMessageProcessed(messageId: string) {
+  async markMessageProcessed(messageId: string, kind: MessageKind = "message") {
     const rows = await this.sql(
-      "INSERT INTO wa_processed_messages (message_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING message_id",
-      [messageId.slice(0, 128)],
+      "INSERT INTO wa_processed_messages (message_id, kind) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING message_id",
+      [messageId.slice(0, 128), kind],
     );
     return rows.length > 0;
   }
@@ -202,17 +202,38 @@ export class PgRepo implements Repo {
     );
   }
 
-  async countLoginFailures(sinceIso: string) {
-    const [r] = await this.sql("SELECT COUNT(*)::int AS n FROM login_failures WHERE at > $1::timestamptz", [sinceIso]);
+  /** One statement, so it is atomic: the customer's bookings and contact row go together. */
+  async forgetSender(senderId: string, phone: string | null) {
+    const [r] = await this.sql(
+      `WITH bookings AS (
+         DELETE FROM appointments WHERE type = 'BOOKING' AND (wa_sender_id = $1 OR customer_phone = $2) RETURNING 1
+       ), contacts AS (
+         DELETE FROM wa_contacts WHERE sender_id = $1 OR phone = $2 RETURNING 1
+       )
+       SELECT (SELECT COUNT(*) FROM bookings)::int AS n, (SELECT COUNT(*) FROM contacts)::int AS c`,
+      [senderId, phone],
+    );
     return Number(r?.n ?? 0);
   }
 
-  async recordLoginFailure() {
-    await this.sql("INSERT INTO login_failures DEFAULT VALUES");
+  /** INSERT ... ON CONFLICT DO UPDATE locks the row, so concurrent hits on one key queue and each gets its own count. */
+  async hit(key: string, expiresAtIso: string) {
+    const [r] = await this.sql(
+      `INSERT INTO rate_limits (key, hits, expires_at) VALUES ($1, 1, $2::timestamptz)
+       ON CONFLICT (key) DO UPDATE SET hits = rate_limits.hits + 1
+       RETURNING hits`,
+      [key.slice(0, 160), expiresAtIso],
+    );
+    return Number(r?.hits ?? 0);
   }
 
-  async clearLoginFailures() {
-    await this.sql("DELETE FROM login_failures");
+  async countHits(key: string) {
+    const [r] = await this.sql("SELECT hits FROM rate_limits WHERE key = $1", [key.slice(0, 160)]);
+    return Number(r?.hits ?? 0);
+  }
+
+  async clearHits(key: string) {
+    await this.sql("DELETE FROM rate_limits WHERE key = $1", [key.slice(0, 160)]);
   }
 
   async log(kind: LogKind, detail?: string) {
@@ -225,7 +246,7 @@ export class PgRepo implements Repo {
          (SELECT COUNT(*) FROM appointments WHERE type = 'BOOKING' AND source = 'WHATSAPP' AND created_at > $1::timestamptz)::int AS bookings_whatsapp,
          (SELECT COUNT(*) FROM appointments WHERE type = 'BOOKING' AND source = 'BARBER' AND created_at > $1::timestamptz)::int AS bookings_manual,
          (SELECT COUNT(*) FROM appointments WHERE type = 'BOOKING' AND status = 'CANCELLED' AND cancelled_at > $1::timestamptz)::int AS cancellations,
-         (SELECT COUNT(*) FROM wa_processed_messages WHERE processed_at > $1::timestamptz)::int AS messages_in,
+         (SELECT COUNT(*) FROM wa_processed_messages WHERE kind = 'message' AND processed_at > $1::timestamptz)::int AS messages_in,
          (SELECT COUNT(*) FROM app_log WHERE kind = 'wa_sent' AND at > $2::timestamptz)::int AS sent_this_month`,
       [sinceIso, monthStartIso],
     );
@@ -254,14 +275,14 @@ export class PgRepo implements Repo {
          DELETE FROM app_log WHERE at < $1::timestamptz - make_interval(days => $2) RETURNING 1
        ), old_ids AS (
          DELETE FROM wa_processed_messages WHERE processed_at < $1::timestamptz - make_interval(days => $3) RETURNING 1
-       ), old_failures AS (
-         DELETE FROM login_failures WHERE at < $1::timestamptz - make_interval(days => $4) RETURNING 1
+       ), old_limits AS (
+         DELETE FROM rate_limits WHERE expires_at < $1::timestamptz RETURNING 1
        ), old_closed AS (
-         DELETE FROM appointments WHERE type = 'BLOCKED' AND start_time < $1::timestamptz - make_interval(days => $5) RETURNING 1
+         DELETE FROM appointments WHERE type = 'BLOCKED' AND start_time < $1::timestamptz - make_interval(days => $4) RETURNING 1
        )
        SELECT ((SELECT COUNT(*) FROM old_log) + (SELECT COUNT(*) FROM old_ids)
-             + (SELECT COUNT(*) FROM old_failures) + (SELECT COUNT(*) FROM old_closed))::int AS n`,
-      [nowIso, RETENTION_DAYS.log, RETENTION_DAYS.messageIds, RETENTION_DAYS.loginFailures, RETENTION_DAYS.pastClosedTime],
+             + (SELECT COUNT(*) FROM old_limits) + (SELECT COUNT(*) FROM old_closed))::int AS n`,
+      [nowIso, RETENTION_DAYS.log, RETENTION_DAYS.messageIds, RETENTION_DAYS.pastClosedTime],
     );
     return Number(r?.n ?? 0);
   }

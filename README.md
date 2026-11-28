@@ -148,7 +148,7 @@ Checked against Meta's documentation in November 2026:
 
 * **One PIN, typed once.** The installed app asks for the barber's PIN, then stays signed in for a year with an HttpOnly, HTTPS-only cookie. Changing the PIN signs every device out, for example after a lost phone.
 * **Production refuses a weak setup.** Sign-in stays off until the PIN has 6+ digits and `AUTH_SECRET` has 16+ characters.
-* **Guessing is capped.** 5 wrong PINs within an hour lock sign-in, and a correct PIN resets the count. At 5 tries an hour, a 6-digit PIN takes about 11 years to guess on average. ("5 tries per 5 minutes" sounds stricter but allows 60 an hour.)
+* **Guessing is capped.** Every try is counted before the PIN is checked, in one atomic step, so a burst of parallel requests cannot slip past the count. Each network gets 5 tries an hour and all networks together get 200 a day: one person can no longer lock the barber out, and an attacker spreading tries over many addresses is still capped. From one network a 6-digit PIN takes about 11 years to guess on average, and about 7 at the daily cap. Phones already signed in keep working throughout.
 * **Every schedule endpoint requires the session.** The webhook accepts only payloads signed with the Meta app secret, and the daily check only runs with the cron secret.
 * **The demo is isolated.** `/demo` runs in the visitor's browser with made-up data and never touches the shop's schedule.
 
@@ -157,9 +157,37 @@ Checked against Meta's documentation in November 2026:
 * **WhatsApp degrades safely.** If the server is down, customers' messages still reach the barber's WhatsApp Business app. The bot just goes quiet.
 * **The app opens instantly, even offline.** A service worker keeps the app itself, and the app keeps the last 14 loaded days on the phone. It opens on that copy and refreshes behind it, so a sleeping database never shows as a wait. Without a connection the copy stays, read-only, with the time it was saved.
 * **A report every morning.** A Vercel cron (around 09:00 Istanbul) checks the database and the WhatsApp token, counts the last 24 hours (bookings by source, cancellations, bot messages in and out, sign-ins, errors) and the month's WhatsApp messages against the free tier, then sends one Telegram message, all good or not. Errors thrown anywhere on the server are kept in a small log for it. A morning without the message means the server or the cron is down.
-* **It stays small.** The same job deletes what nobody needs: log lines after 45 days, WhatsApp message ids after 30, wrong-PIN records after a day, past closed time after 30 days. Bookings are kept as the shop's history.
-* **Zero-ops database.** Tables are created on first run. The functions run in Frankfurt (`vercel.json`), next to the database and close to Istanbul.
+* **It stays small.** The same job deletes what nobody needs: log lines after 45 days, WhatsApp message ids after 30, rate-limit counters once their hour, day or month is over, past closed time after 30 days. Bookings are kept as the shop's history.
+* **One customer can't drain the free tier.** The bot sends one customer at most 30 replies a calendar month, about ten bookings' worth. Past that it stays out of their chat, which the barber still reads in his WhatsApp app. Deletion requests get their own 5 a month, so no single number can use more than 35 of the 1,000 free messages. The counters are atomic, so a burst cannot overshoot, and they store a keyed hash, never the number.
+* **Every call out has a deadline.** Meta and Telegram get 10 seconds. A hung call is logged as a failure instead of holding the request open.
+* **Zero-ops database, versioned schema.** Numbered migrations run on the first request after a deploy, each exactly once and in a single transaction; two instances starting together queue on a Postgres lock. A database that is already current costs one query per cold start. The functions run in Frankfurt (`vercel.json`), next to the database and close to Istanbul.
 * **Portable.** Plain Next.js and Postgres. Moving hosts is about an hour of work; the only friction is the URL on his home screen and in the Meta webhook settings.
+
+## Baseline
+
+Where the numbers start, so the week-4 review compares against something real.
+
+| Metric | Before the app | Source |
+|---|---|---|
+| Bookings the bot makes | **0%.** Every booking reaches him as a call or a WhatsApp message, and he writes it down himself. | Observed at the shop |
+| Bookings handled at work | Counted in week 1, below. | The app |
+| Double and lost bookings | Unknown. Paper keeps no trail of them, which is part of the problem. | Observed at the shop |
+| Notebook on the counter | Yes: his only schedule, and sometimes out of reach. | Observed at the shop |
+| WhatsApp messages used | 0 of the 1,000 free a month. | The daily report |
+
+Week 1 runs the app alone (see [Rollout](#rollout)), so it doubles as the measured baseline. Every booking is typed in by hand, and each one typed in while the shop is open is a booking he handled mid-work. The bot's share and the interruptions it saves are measured against these days:
+
+```sql
+-- Every day before the bot's first booking: bookings typed in, and how many while the shop was open
+SELECT (a.created_at AT TIME ZONE 'Europe/Istanbul')::date AS day,
+       COUNT(*) AS typed_in,
+       COUNT(*) FILTER (WHERE (a.created_at AT TIME ZONE 'Europe/Istanbul')::time
+                          BETWEEN s.open_time::time AND s.close_time::time) AS while_open
+FROM appointments a CROSS JOIN shop_settings s
+WHERE a.type = 'BOOKING' AND a.source = 'BARBER'
+  AND a.created_at < COALESCE((SELECT MIN(created_at) FROM appointments WHERE source = 'WHATSAPP'), NOW())
+GROUP BY 1 ORDER BY 1;
+```
 
 ## How success is measured
 
@@ -187,7 +215,7 @@ Checked against Meta's documentation in November 2026:
 ```
 Customer ─ WhatsApp ─ Meta Cloud API ─▶ /api/webhook ─▶ bot engine ─┐
                                                                     ├─▶ Postgres (Neon)
-Barber ─ PWA (Next.js) ─▶ /api/schedule, /api/slots, ... ─▶ services ┘
+Barber ─ PWA (Next.js) ─▶ /api/agenda, /api/slots, ... ─▶ services ──┘
 ```
 
 * **Next.js 16** (App Router, TypeScript, Tailwind CSS 4): one repo for the barber app, the webhook, the API and the legal pages.
@@ -195,7 +223,7 @@ Barber ─ PWA (Next.js) ─▶ /api/schedule, /api/slots, ... ─▶ services �
 * **Meta WhatsApp Cloud API v26.0.**
 * **A framework-free core** in `src/core`: Istanbul time, slots, the bot engine and the barber's use cases. The same code runs on the server, in the tests and in the browser demo, so the demo cannot drift from production.
 
-Seven tables:
+Eight tables:
 
 | Table | Holds |
 |---|---|
@@ -203,17 +231,18 @@ Seven tables:
 | `shop_settings` | Opening hours and weekly days off (a single row). |
 | `shop_closures` | One-off closed days. |
 | `wa_contacts` | Per customer: last message time (conversation gaps) and the barber takeover pause. |
-| `wa_processed_messages` | WhatsApp message ids, so a retried webhook is processed once. |
-| `login_failures` | Rate limit for the PIN (5 wrong PINs within an hour lock sign-in). |
-| `app_log` | Errors, sign-ins and WhatsApp sends, counted by the daily report and kept 45 days. |
+| `wa_processed_messages` | WhatsApp message ids, so a retried webhook is processed once. Echoes of the barber's own messages are marked, so the report counts only customer messages. |
+| `rate_limits` | Atomic counters: sign-in tries per network and per day, bot replies per customer per month. Keys hold a keyed hash, never an address or a number. |
+| `schema_migrations` | Which numbered migrations this database has had. |
+| `app_log` | Errors, sign-ins, WhatsApp sends and reply-cap hits, counted by the daily report and kept 45 days. |
 
 ```
 src/
   core/        domain logic: time.ts, slots.ts, bot.ts, service.ts, copy.ts (Turkish and English)
-  server/      Postgres repo, auth, WhatsApp adapter, schema
+  server/      Postgres repo, auth, rate limits, WhatsApp adapter, numbered migrations
   app/         pages, API routes, webhook, manifest, icons, /gizlilik privacy page
   components/  barber app (barber/: schedule, sheets, search), PIN screen, demo (chat simulator, phone frames)
-tests/         80 tests: bot rules, agenda grouping, booking races, webhook parsing, sign-in rules, search, the daily report, both storage backends
+tests/         119 tests: bot rules, agenda grouping, booking races, sign-in limits, the API routes and webhook end to end, migrations, search, the daily report, both storage backends
 ```
 
 ## Run it locally
@@ -250,6 +279,8 @@ The privacy pages double as the KVKK information notice required in Türkiye. Ha
 ## Privacy
 
 No customer data lives in this repo. The demo runs in the browser with fictional names and never touches WhatsApp or a database.
+
+Customers delete their own data. Writing "verilerimi sil" (or "delete my data") to the shop's number asks once, then erases their bookings, name and number, as the privacy notice promises.
 
 ## License
 

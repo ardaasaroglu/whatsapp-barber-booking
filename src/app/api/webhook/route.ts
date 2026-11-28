@@ -1,7 +1,8 @@
 import type { NextRequest } from "next/server";
-import { handleEvent } from "@/core/bot";
+import { handleEvent, isDeletionRequest } from "@/core/bot";
 import { config, getRepo } from "@/server/config";
 import { errorText, safeLog } from "@/server/log";
+import { replyLimit, repliesLeft, takeReply } from "@/server/rate-limits";
 import { parseWebhook, sendReply, verifySignature } from "@/server/whatsapp";
 
 /** Meta's one-time webhook verification handshake. */
@@ -17,6 +18,7 @@ export async function GET(request: NextRequest) {
 /**
  * Incoming WhatsApp messages and coexistence echoes. Always answers 200 once the signature is
  * valid: a failed event is logged, not retried, because each message is processed at most once.
+ * A customer who has used up this month's bot replies is left to the barber (rate-limits.ts).
  */
 export async function POST(request: NextRequest) {
   const raw = await request.text();
@@ -34,8 +36,16 @@ export async function POST(request: NextRequest) {
   const repo = await getRepo();
   for (const event of parseWebhook(payload)) {
     try {
+      const budget = event.kind === "message" ? replyLimit(event.senderId, new Date(), isDeletionRequest(event, config.locale)) : null;
+      if (budget && !(await repliesLeft(repo, budget))) {
+        // Recorded and counted, so it still shows in the daily report, but the bot stays out of it.
+        if (await repo.markMessageProcessed(event.messageId, "message")) await takeReply(repo, budget);
+        console.info(`[bot] ${event.kind} ${event.messageId} → over the monthly reply cap`);
+        continue;
+      }
       const result = await handleEvent(repo, event, { locale: config.locale });
       for (const reply of result.replies) {
+        if (budget && !(await takeReply(repo, budget))) continue; // a burst raced past the check above
         const sent = await sendReply(reply, config.whatsapp);
         await safeLog(sent.ok ? "wa_sent" : "wa_failed", sent.ok ? undefined : sent.error);
       }
