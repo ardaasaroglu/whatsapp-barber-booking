@@ -194,7 +194,7 @@ src/
   server/      Postgres repo, auth, WhatsApp adapter, schema
   app/         pages, API routes, webhook, manifest, icons, /gizlilik privacy page
   components/  barber app, PIN screen, demo (chat simulator, phone frames)
-tests/         66 tests: bot rules, agenda grouping, booking races, webhook parsing, sign-in rules, both storage backends
+tests/         80 tests: bot rules, agenda grouping, booking races, webhook parsing, sign-in rules, search, the daily report, both storage backends
 ```
 
 ## Run it locally
