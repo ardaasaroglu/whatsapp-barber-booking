@@ -155,4 +155,8 @@ export class MemoryRepo implements Repo {
   async recordLoginFailure() {
     this.loginFailures.push(new Date().toISOString());
   }
+
+  async clearLoginFailures() {
+    this.loginFailures = [];
+  }
 }

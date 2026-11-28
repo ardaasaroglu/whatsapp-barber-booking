@@ -118,6 +118,7 @@ export interface AppCopy {
   pinLocked: string;
   pinNotConfigured: string;
   offline: string;
+  offlineSaved: (time: string) => string;
   loading: string;
   rangeConflict: (list: string) => string;
   dateStrip: string;
@@ -277,9 +278,10 @@ function trCopy(): Copy {
       pinLabel: "PIN",
       pinSubmit: "Giriş yap",
       pinWrong: "PIN yanlış.",
-      pinLocked: "Çok fazla deneme. 15 dakika sonra tekrar dene.",
-      pinNotConfigured: "Sunucuda BARBER_PIN ayarlı değil.",
+      pinLocked: "Çok fazla yanlış deneme. Bir saat içinde tekrar dene.",
+      pinNotConfigured: "Sunucu ayarı eksik: en az 6 haneli BARBER_PIN ve AUTH_SECRET gerekli.",
       offline: "Bağlantı yok. Tekrar deneniyor…",
+      offlineSaved: (time) => `Bağlantı yok. Saat ${time} kaydı gösteriliyor.`,
       loading: "Yükleniyor…",
       rangeConflict: (list) => `Bu aralıkta randevu var: ${list}. Önce iptal etmelisin.`,
       dateStrip: "Günler",
@@ -441,9 +443,10 @@ function enCopy(): Copy {
       pinLabel: "PIN",
       pinSubmit: "Sign in",
       pinWrong: "Wrong PIN.",
-      pinLocked: "Too many tries. Try again in 15 minutes.",
-      pinNotConfigured: "BARBER_PIN is not set on the server.",
+      pinLocked: "Too many wrong PINs. Try again within an hour.",
+      pinNotConfigured: "Server setup incomplete: a 6+ digit BARBER_PIN and an AUTH_SECRET are required.",
       offline: "No connection. Retrying…",
+      offlineSaved: (time) => `No connection. Showing the copy saved at ${time}.`,
       loading: "Loading…",
       rangeConflict: (list) => `There are bookings in this range: ${list}. Cancel them first.`,
       dateStrip: "Days",

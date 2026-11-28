@@ -3,7 +3,7 @@ import { AUTH_COOKIE, isLoginConfigured, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MINUTE
 import { getRepo } from "@/server/config";
 import { readJson } from "@/server/http";
 
-/** POST { pin } → sets the 365-day session cookie. 10 wrong PINs in 15 minutes lock sign-in. */
+/** POST { pin } → sets the 365-day session cookie. 5 wrong PINs within an hour lock sign-in. */
 export async function POST(request: NextRequest) {
   if (!isLoginConfigured()) return Response.json({ ok: false, code: "NOT_CONFIGURED" }, { status: 500 });
 
@@ -20,6 +20,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ ok: false, code: "WRONG_PIN" }, { status: 401 });
   }
 
+  await repo.clearLoginFailures();
   const response = NextResponse.json({ ok: true });
   response.cookies.set(AUTH_COOKIE, sessionToken() ?? "", {
     httpOnly: true,

@@ -210,4 +210,8 @@ export class PgRepo implements Repo {
   async recordLoginFailure() {
     await this.sql("INSERT INTO login_failures DEFAULT VALUES");
   }
+
+  async clearLoginFailures() {
+    await this.sql("DELETE FROM login_failures");
+  }
 }

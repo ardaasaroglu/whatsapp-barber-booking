@@ -41,17 +41,46 @@ export interface BarberAppProps {
   onAuthRequired?: () => void;
   onNotifyCustomer?: (appointment: Appointment, message: string) => void;
   canNotify?: (appointment: Appointment) => boolean;
+  /** Keep the last loaded days on the phone so the schedule still opens without internet. */
+  offlineCacheKey?: string;
 }
 
 const cx = (...classes: Array<string | false | null | undefined>) => classes.filter(Boolean).join(" ");
 const POLL_MS = 60_000;
+const CACHED_DAYS = 14;
 
-export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotifyCustomer, canNotify }: BarberAppProps) {
+type CachedDay = { view: ScheduleView; savedAt: string };
+
+/** Last known schedule per date, in this phone's storage. Never required: storage may be blocked. */
+function readCachedDay(key: string, date: string | null): CachedDay | null {
+  try {
+    const store = JSON.parse(window.localStorage.getItem(key) ?? "{}") as Record<string, CachedDay>;
+    return store[date ?? istanbulDate(new Date())] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedDay(key: string, view: ScheduleView) {
+  try {
+    const store = JSON.parse(window.localStorage.getItem(key) ?? "{}") as Record<string, CachedDay>;
+    store[view.date] = { view, savedAt: new Date().toISOString() };
+    const newest = Object.entries(store)
+      .sort((a, b) => b[1].savedAt.localeCompare(a[1].savedAt))
+      .slice(0, CACHED_DAYS);
+    window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(newest)));
+  } catch {
+    // Storage full or blocked: the app keeps working online.
+  }
+}
+
+export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotifyCustomer, canNotify, offlineCacheKey }: BarberAppProps) {
   const copy = COPY[locale];
   const t = copy.app;
   const [view, setView] = useState<ScheduleView | null>(null);
   const [date, setDate] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetState>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [pendingCancel, setPendingCancel] = useState<string | null>(null);
@@ -69,12 +98,23 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
         if (id !== requestRef.current) return;
         setView(next);
         setOffline(false);
+        setSavedAt(null);
+        if (offlineCacheKey) writeCachedDay(offlineCacheKey, next);
       } catch (error) {
-        if (error instanceof AuthRequiredError) onAuthRequired?.();
-        else if (id === requestRef.current) setOffline(true);
+        if (error instanceof AuthRequiredError) {
+          onAuthRequired?.();
+          return;
+        }
+        if (id !== requestRef.current) return;
+        setOffline(true);
+        const cached = offlineCacheKey ? readCachedDay(offlineCacheKey, target) : null;
+        if (cached) {
+          setView(cached.view);
+          setSavedAt(cached.savedAt);
+        }
       }
     },
-    [api, onAuthRequired],
+    [api, onAuthRequired, offlineCacheKey],
   );
 
   useEffect(() => {
@@ -169,6 +209,8 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
   const booked = slots.filter((s) => s.status === "BOOKED").length;
   const free = slots.filter((s) => s.status === "FREE" && !s.isPast).length;
   const focusTime = selected === today ? slots.find((s) => !s.isPast)?.time : undefined;
+  // Offline, the schedule is read-only: a tap that cannot reach the server would only confuse.
+  const frozen = busy || offline;
 
   const cancelBooking = (slot: DaySlot) => {
     const appointment = slot.appointment;
@@ -213,7 +255,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
 
       {offline && (
         <p role="status" className="shrink-0 bg-ink px-4 py-2 text-center text-[14px] font-medium text-white">
-          {t.offline}
+          {savedAt ? t.offlineSaved(istanbulTime(new Date(savedAt))) : t.offline}
         </p>
       )}
 
@@ -223,7 +265,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
             <CalendarOff size={22} className="shrink-0" aria-hidden />
             <p className="flex-1 text-[15px] leading-snug font-medium">{closed === "CLOSURE" ? t.closedClosure : t.closedWeekly}</p>
             {closed === "CLOSURE" && (
-              <button onClick={toggleClosure} disabled={busy} className="press h-12 shrink-0 rounded-xl bg-ink px-4 text-[15px] font-semibold text-white">
+              <button onClick={toggleClosure} disabled={frozen} className="press h-12 shrink-0 rounded-xl bg-ink px-4 text-[15px] font-semibold text-white disabled:opacity-40">
                 {t.openShop}
               </button>
             )}
@@ -237,7 +279,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
               focus={slot.time === focusTime}
               copy={copy}
               demo={demo}
-              busy={busy}
+              busy={frozen}
               pendingCancel={pendingCancel === slot.appointment?.id}
               onAdd={() => setSheet({ kind: "add", slot })}
               onBlock={() => void run(() => api.blockSlot(selected, slot.time))}
@@ -250,15 +292,15 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
       </main>
 
       <nav className="grid shrink-0 grid-cols-3 gap-2 border-t border-line bg-card px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
-        <BarButton icon={<TimerOff size={22} aria-hidden />} label={t.blockRange} disabled={Boolean(closed) || busy} onClick={() => setSheet({ kind: "range" })} />
+        <BarButton icon={<TimerOff size={22} aria-hidden />} label={t.blockRange} disabled={Boolean(closed) || frozen} onClick={() => setSheet({ kind: "range" })} />
         <BarButton
           icon={<Store size={22} aria-hidden />}
           label={closed === "CLOSURE" ? t.openShop : t.closeShop}
           active={closed === "CLOSURE"}
-          disabled={closed === "WEEKLY" || busy}
+          disabled={closed === "WEEKLY" || frozen}
           onClick={toggleClosure}
         />
-        <BarButton icon={<SettingsIcon size={22} aria-hidden />} label={t.settings} onClick={() => setSheet({ kind: "settings" })} />
+        <BarButton icon={<SettingsIcon size={22} aria-hidden />} label={t.settings} disabled={offline} onClick={() => setSheet({ kind: "settings" })} />
       </nav>
 
       <ToastView toast={toast} />

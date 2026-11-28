@@ -23,7 +23,7 @@ const CONTENT: Record<Locale, { title: string; updated: string; sections: Array<
       },
       {
         heading: "Aktarım",
-        body: "Mesajlaşma WhatsApp (Meta Platforms) üzerinden yürür. Randevu kayıtları barındırma (Netlify) ve veritabanı (Neon) hizmet sağlayıcılarında saklanır. Bu sağlayıcıların sunucuları yurt dışında olabilir.",
+        body: "Mesajlaşma WhatsApp (Meta Platforms) üzerinden yürür. Randevu kayıtları barındırma (Vercel) ve veritabanı (Neon) hizmet sağlayıcılarında, Almanya'daki sunucularda saklanır.",
       },
       {
         heading: "Saklama süresi",
@@ -53,7 +53,7 @@ const CONTENT: Record<Locale, { title: string; updated: string; sections: Array<
       },
       {
         heading: "Processors",
-        body: "Messaging runs on WhatsApp (Meta Platforms). Booking records are stored with our hosting (Netlify) and database (Neon) providers, whose servers may be outside your country.",
+        body: "Messaging runs on WhatsApp (Meta Platforms). Booking records are stored with our hosting (Vercel) and database (Neon) providers, on servers in Germany.",
       },
       {
         heading: "Retention",

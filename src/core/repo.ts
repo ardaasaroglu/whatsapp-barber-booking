@@ -41,4 +41,6 @@ export interface Repo {
 
   countLoginFailures(sinceIso: string): Promise<number>;
   recordLoginFailure(): Promise<void>;
+  /** A correct PIN resets the lockout count. */
+  clearLoginFailures(): Promise<void>;
 }

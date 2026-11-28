@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { COPY } from "@/core/copy";
 import type { Locale } from "@/core/types";
 import { createHttpApi, signIn } from "@/lib/api-client";
@@ -18,10 +18,16 @@ export function LiveApp({ shopName, locale }: { shopName: string; locale: Locale
     setSession((s) => s + 1);
   }, []);
 
+  // Production only: the service worker lets the installed app open without internet.
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  }, []);
+
   if (locked) return <PinScreen locale={locale} shopName={shopName} onSuccess={unlocked} />;
   return (
     <div className="h-dvh">
-      <BarberApp key={session} api={api} locale={locale} shopName={shopName} onAuthRequired={requireAuth} />
+      <BarberApp key={session} api={api} locale={locale} shopName={shopName} onAuthRequired={requireAuth} offlineCacheKey="barber-schedule" />
     </div>
   );
 }

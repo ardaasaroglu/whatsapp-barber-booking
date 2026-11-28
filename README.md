@@ -120,8 +120,24 @@ Checked against Meta's documentation in November 2026:
 * **Replies are no longer free by default.** Since October 1, 2026 Meta charges for replies inside the 24-hour customer service window, after **1,000 free service messages per business number per month**. Without a payment method, delivery simply stops at the cap. A booking takes about 3 bot messages, so the free tier covers roughly 300 bookings a month, as long as the bot stays out of ordinary chat. That is the economic reason behind the quiet rules.
 * **Keeping his WhatsApp app on the same number** (Meta calls it coexistence) is what lets him see every bot conversation on his phone and step in. Meta's docs require the developer to be a Solution Partner or Tech Provider to onboard a number this way. This is the main setup risk, and the rollout plan tests it first.
 * **Business-scoped user IDs.** Customers who adopt a WhatsApp username can arrive without a phone number. The bot keys every customer on the business-scoped ID and replies through it when no phone number is present.
-* **Hosting terms.** Vercel's free Hobby plan is for non-commercial use only. Netlify's free plan allows commercial projects, so this deploys to Netlify.
+* **Hosting terms.** Vercel's free Hobby plan is limited to personal or non-commercial use, and its terms don't define "commercial". This instance is a free tool I built for one person and only he uses it, so it runs on Hobby. If you run it for your own business, pick a plan that clearly allows commercial use: Vercel Pro, or Netlify's free plan (a `netlify.toml` is included).
 * **iPhone home-screen apps keep their own cookies**, separate from Safari. A magic link opened in Safari would not sign the installed app in, so sign-in is a one-time PIN typed inside the app, kept for a year.
+
+## Security
+
+* **One PIN, typed once.** The installed app asks for the barber's PIN, then stays signed in for a year with an HttpOnly, HTTPS-only cookie. Changing the PIN signs every device out, for example after a lost phone.
+* **Production refuses a weak setup.** Sign-in stays off until the PIN has 6+ digits and `AUTH_SECRET` has 16+ characters.
+* **Guessing is capped.** 5 wrong PINs within an hour lock sign-in, and a correct PIN resets the count. At 5 tries an hour, a 6-digit PIN takes about 11 years to guess on average. ("5 tries per 5 minutes" sounds stricter but allows 60 an hour.)
+* **Every schedule endpoint requires the session.** The webhook accepts only payloads signed with the Meta app secret, and the daily check only runs with the cron secret.
+* **The demo is isolated.** `/demo` runs in the visitor's browser with made-up data and never touches the shop's schedule.
+
+## Reliability
+
+* **WhatsApp degrades safely.** If the server is down, customers' messages still reach the barber's WhatsApp Business app. The bot just goes quiet.
+* **The app opens offline.** A service worker keeps the app itself, and the app keeps the last 14 loaded days on the phone. Without a connection it shows that copy, read-only, with the time it was saved.
+* **Failures are not silent.** A daily check (Vercel cron, around 09:00 Istanbul) tests the database and the WhatsApp token, and sends a Telegram alert if either fails.
+* **Zero-ops database.** Tables are created on first run. The functions run in Frankfurt (`vercel.json`), next to the database and close to Istanbul.
+* **Portable.** Plain Next.js and Postgres. Moving hosts is about an hour of work; the only friction is the URL on his home screen and in the Meta webhook settings.
 
 ## How success is measured
 
@@ -166,7 +182,7 @@ Six tables:
 | `shop_closures` | One-off closed days. |
 | `wa_contacts` | Per customer: last message time (conversation gaps) and the barber takeover pause. |
 | `wa_processed_messages` | WhatsApp message ids, so a retried webhook is processed once. |
-| `login_failures` | Rate limit for the PIN (10 wrong PINs in 15 minutes locks sign-in). |
+| `login_failures` | Rate limit for the PIN (5 wrong PINs within an hour lock sign-in). |
 
 ```
 src/
@@ -174,7 +190,7 @@ src/
   server/      Postgres repo, auth, WhatsApp adapter, schema
   app/         pages, API routes, webhook, manifest, icons, /gizlilik privacy page
   components/  barber app, PIN screen, demo (chat simulator, phone frames)
-tests/         58 tests: bot rules, booking races, webhook parsing, both storage backends
+tests/         62 tests: bot rules, booking races, webhook parsing, sign-in rules, both storage backends
 ```
 
 ## Run it locally
@@ -191,10 +207,12 @@ Useful demo links: `/demo?lang=tr`, `/demo?bare=1&view=barber` (full screen, goo
 
 About an hour, $0 a month.
 
-1. **Database.** Create a free [Neon](https://neon.com) project, put its connection string in `.env.local` as `DATABASE_URL`, then run `npm run db:migrate`.
-2. **Hosting.** Import the repo into [Netlify](https://netlify.com) and set the environment variables from [`.env.example`](.env.example). `SHOP_NAME`, `LOCALE`, `BARBER_PIN` (6+ digits), `AUTH_SECRET` and `DATABASE_URL` are enough for the barber app.
-3. **The barber's phone.** Open the site, enter the PIN, then Add to Home Screen.
-4. **WhatsApp.**
+1. **Hosting.** Import the repo into [Vercel](https://vercel.com) and set `SHOP_NAME` and `LOCALE` (all variables are described in [`.env.example`](.env.example)).
+2. **Database.** In the Vercel project, open Storage, add Neon (free) and connect it. It fills in `DATABASE_URL`, and the app creates its tables on first run.
+3. **Secrets.** Add `BARBER_PIN` (6+ digits, the PIN you give the barber) and `AUTH_SECRET` (16+ random characters), then redeploy.
+4. **The barber's phone.** Open the site, enter the PIN, then Add to Home Screen.
+5. **Daily check.** Add `CRON_SECRET` (random), `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_CHAT_ID`. To test it: `curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-site>/api/health?test=1"`.
+6. **WhatsApp.**
    * Create a Meta business portfolio **in the shop's name** (you as an admin), so the number stays the shop's.
    * Create a Meta app with the WhatsApp product and connect the number. To keep the WhatsApp Business app on the same number, onboard it with coexistence through Embedded Signup. Try it on a spare number first.
    * Webhook URL `https://<your-site>/api/webhook`, verify token `WHATSAPP_VERIFY_TOKEN`, subscribed fields `messages` and `smb_message_echoes`.

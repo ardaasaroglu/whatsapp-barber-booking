@@ -1,5 +1,5 @@
-# Netlify's free plan allows commercial use (Vercel Hobby does not).
-# Netlify detects Next.js and adds its runtime automatically.
+# Alternative host. Running this for your own business? Netlify's free plan allows commercial
+# use. Netlify detects Next.js and adds its runtime automatically.
 [build]
   command = "npm run build"
   publish = ".next"

@@ -103,10 +103,13 @@ describe.each(repoFactories)("%s repo contract", (_name, makeRepo) => {
     expect(await repo.listClosures("2026-12-01", "2026-12-31")).toEqual([]);
   });
 
-  it("counts recent login failures", async () => {
+  it("counts recent login failures and clears them", async () => {
     const repo = await makeRepo();
+    const since = new Date(Date.now() - 60_000).toISOString();
     await repo.recordLoginFailure();
     await repo.recordLoginFailure();
-    expect(await repo.countLoginFailures(new Date(Date.now() - 60_000).toISOString())).toBe(2);
+    expect(await repo.countLoginFailures(since)).toBe(2);
+    await repo.clearLoginFailures();
+    expect(await repo.countLoginFailures(since)).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { SCHEMA_SQL } from "./schema";
+import { SCHEMA_SQL, SCHEMA_STATEMENTS } from "./schema";
 
 /** A parameterized query: SQL text with $1, $2 ... placeholders. Returns rows. */
 export type Sql = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
@@ -24,13 +24,29 @@ async function createSql(): Promise<Sql> {
   if (url) {
     const { neon } = await import("@neondatabase/serverless");
     const sql = neon(url);
-    return (text, params = []) => sql.query(text, params) as Promise<Record<string, unknown>[]>;
+    const run: Sql = (text, params = []) => sql.query(text, params) as Promise<Record<string, unknown>[]>;
+    await ensureSchema(run);
+    return run;
   }
   if (process.env.NODE_ENV === "production") {
     throw new Error("DATABASE_URL is not set. Add your Neon connection string to the environment.");
   }
   const db = await localDatabase();
   return async (text, params = []) => (await db.query<Record<string, unknown>>(text, params)).rows;
+}
+
+/**
+ * Creates the tables on a fresh database, so a deploy needs no manual migration step.
+ * One cheap query per cold start once the schema exists. (npm run db:migrate does the same by hand.)
+ */
+async function ensureSchema(run: Sql) {
+  const ready = async () => Boolean((await run("SELECT to_regclass('public.login_failures') IS NOT NULL AS ready"))[0]?.ready);
+  if (await ready()) return;
+  try {
+    for (const statement of SCHEMA_STATEMENTS) await run(statement);
+  } catch (error) {
+    if (!(await ready())) throw error; // another instance may have migrated at the same moment
+  }
 }
 
 type PGliteInstance = import("@electric-sql/pglite").PGlite;
