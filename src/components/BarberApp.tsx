@@ -358,9 +358,9 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     <div className="barber-theme relative flex h-full flex-col overflow-hidden bg-paper text-ink">
       <div ref={listRef} onScroll={onListScroll} className="relative flex-1 overflow-y-auto overscroll-contain">
         <header ref={headerRef} data-scrolled={scrolledDown} className="nav-material sticky top-0 z-10 pt-[env(safe-area-inset-top)]">
-          <div className="flex h-14 items-center gap-1 pr-2 pl-5">
+          <div className="flex h-13 items-center gap-1 pr-2 pl-5">
             {/* Keyed by month: a new month blurs in instead of swapping letters in place. */}
-            <h1 key={month} className={cx("min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em]", titleMoved && "animate-title-in")}>
+            <h1 key={month} className={cx("min-w-0 flex-1 truncate text-[22px] font-medium tracking-[-0.01em]", titleMoved && "animate-title-in")}>
               {month}
             </h1>
             <button onClick={openSearch} aria-label={t.searchLabel} className="tap grid h-12 w-12 place-items-center rounded-full">
@@ -387,11 +387,11 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
           )}
         </header>
 
-        <div className="px-4 pt-1 pb-32">
+        <div className="pt-1 pr-3 pb-32 pl-2">
           {view.days.map((day, index) => (
             <Fragment key={day.date}>
               {index > 0 && weekdayOf(day.date) === 1 && (
-                <p className="pt-6 pb-2 pl-[68px] text-[12px] font-medium tracking-[0.06em] text-muted uppercase">
+                <p className="pt-5 pb-1 pl-[56px] text-[12px] font-medium tracking-[0.06em] text-muted uppercase">
                   {t.weekRange(copy.dayMonth(day.date), copy.dayMonth(addDays(day.date, 6)))}
                 </p>
               )}
@@ -531,14 +531,15 @@ function DaySection({
   const visible = items.filter((i) => i.kind !== "now");
 
   return (
-    <section data-date={day.date} aria-label={copy.dayLong(day.date)} className="flex gap-3 py-2.5">
-      <button onClick={onDay} aria-label={copy.dayLong(day.date)} className="tap flex w-14 shrink-0 flex-col items-center self-start pt-0.5">
-        <span className={cx("text-[12px] font-medium tracking-[0.06em] uppercase", isToday ? "text-primary" : "text-muted")}>
+    <section data-date={day.date} aria-label={copy.dayLong(day.date)} className="flex gap-2 py-3">
+      {/* Calibrated on Google Calendar's agenda: 11 pt weekday, 20 pt date, a 36 pt circle for today. */}
+      <button onClick={onDay} aria-label={copy.dayLong(day.date)} className="tap flex w-12 shrink-0 flex-col items-center self-start">
+        <span className={cx("text-[11px] leading-4 font-medium tracking-[0.08em] uppercase", isToday ? "text-primary" : "text-muted")}>
           {copy.weekdaysShort[weekdayOf(day.date)]}
         </span>
         <span
           className={cx(
-            "mt-0.5 grid h-11 w-11 place-items-center rounded-full text-[24px] leading-none tabular-nums",
+            "mt-0.5 grid h-9 w-9 place-items-center rounded-full text-[20px] leading-none tabular-nums",
             isToday ? "bg-primary font-medium text-on-primary" : day.closed ? "text-muted" : "text-ink",
           )}
         >
@@ -546,11 +547,11 @@ function DaySection({
         </span>
       </button>
 
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-[3px]">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         {day.closed && (
-          <button onClick={onDay} className="tap-row flex min-h-11 items-center gap-2 rounded-[10px] px-3 text-left text-muted">
-            <CalendarOff size={16} strokeWidth={1.75} className="shrink-0" aria-hidden />
-            <span className="text-[15px]">{day.closed === "WEEKLY" ? t.weeklyOffShort : t.closureShort}</span>
+          <button onClick={onDay} className="tap-row flex min-h-10 items-center gap-2 rounded-md px-3 text-left text-muted">
+            <CalendarOff size={15} strokeWidth={1.75} className="shrink-0" aria-hidden />
+            <span className="text-[14px]">{day.closed === "WEEKLY" ? t.weeklyOffShort : t.closureShort}</span>
           </button>
         )}
         {items.map((item) => {
@@ -570,20 +571,20 @@ function DaySection({
                 onClick={() => onBooking(item.slot)}
                 aria-label={`${item.from}, ${a.customerName}${fromWhatsApp ? `, ${t.whatsapp}` : ""}`}
                 className={cx(
-                  "tap flex min-h-[58px] w-full items-center gap-3 rounded-[10px] bg-event py-2 pr-3 pl-4 text-left text-on-event [--tap-scale:0.98]",
+                  "tap flex min-h-[52px] w-full items-center gap-2.5 rounded-md bg-event py-[7px] pr-2.5 pl-3 text-left text-on-event [--tap-scale:0.98]",
                   item.slot.isPast && "opacity-50",
                   freshIds.has(a.id) && "animate-card-in",
                 )}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[16px] leading-snug font-medium">{a.customerName}</span>
-                  <span className="mt-0.5 block text-[14px] leading-snug tabular-nums">
+                  <span className="block truncate text-[15px] leading-[19px] font-medium">{a.customerName}</span>
+                  <span className="block text-[14px] leading-[18px] tabular-nums">
                     {item.from}-{item.to}
                   </span>
                 </span>
                 {fromWhatsApp && (
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-on-event/15" aria-hidden>
-                    <MessageCircle size={16} strokeWidth={2} />
+                    <MessageCircle size={15} strokeWidth={2} />
                   </span>
                 )}
               </button>
@@ -595,11 +596,11 @@ function DaySection({
                 key={item.key}
                 onClick={() => onClosed(item.from, item.to, item.ids)}
                 disabled={item.isPast}
-                className={cx("tap flex min-h-[52px] w-full items-center gap-2.5 rounded-[10px] bg-fill px-4 text-left text-muted [--tap-scale:0.98]", item.isPast && "opacity-50")}
+                className={cx("tap flex min-h-10 w-full items-center gap-2 rounded-md bg-fill px-3 text-left text-muted [--tap-scale:0.98]", item.isPast && "opacity-50")}
               >
-                <Lock size={15} strokeWidth={2} className="shrink-0" aria-hidden />
-                <span className="text-[15px] font-medium">{t.blocked}</span>
-                <span className="text-[15px] tabular-nums">
+                <Lock size={14} strokeWidth={2} className="shrink-0" aria-hidden />
+                <span className="text-[14px] font-medium">{t.blocked}</span>
+                <span className="text-[14px] tabular-nums">
                   {item.from}-{item.to}
                 </span>
               </button>
@@ -610,16 +611,16 @@ function DaySection({
               key={item.key}
               onClick={() => onFree(item.from)}
               disabled={frozen}
-              className="tap-row flex min-h-11 w-full items-center gap-2 rounded-[10px] px-3 text-left text-muted disabled:opacity-60"
+              className="tap-row flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-muted disabled:opacity-60"
             >
-              <Plus size={16} strokeWidth={2} className="shrink-0" aria-hidden />
-              <span className="text-[15px]">
+              <Plus size={15} strokeWidth={2} className="shrink-0" aria-hidden />
+              <span className="text-[14px]">
                 {t.free} <span className="tabular-nums">{item.from}-{item.to}</span>
               </span>
             </button>
           );
         })}
-        {!day.closed && visible.length === 0 && <p className="flex min-h-11 items-center px-3 text-[15px] text-muted">{t.noFreeTimes}</p>}
+        {!day.closed && visible.length === 0 && <p className="flex min-h-10 items-center px-3 text-[14px] text-muted">{t.noFreeTimes}</p>}
       </div>
     </section>
   );
