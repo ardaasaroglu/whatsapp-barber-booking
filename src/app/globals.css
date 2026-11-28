@@ -28,6 +28,7 @@
   --color-on-primary: #ffffff;
   --color-fab: #d3e3fd;
   --color-on-fab: #041e49;
+  --color-raised: #ffffff;
 
   --color-chat-bg: #efeae2;
   --color-chat-bar: #0f4c40;
@@ -40,7 +41,10 @@
 
   --animate-sheet-in: sheet-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-fade-in: fade-in 160ms ease-out;
-  --animate-toast-in: toast-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-toast-in: toast-in 240ms cubic-bezier(0.23, 1, 0.32, 1);
+  /* The barber app's sheets: iOS drawer curve, scrim fading in step with the panel. */
+  --animate-drawer-in: sheet-in 380ms cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-scrim-in: fade-in 380ms ease-out;
 
   @keyframes sheet-in {
     from { transform: translateY(100%); }
@@ -65,16 +69,19 @@
  * grays, Material 3 tonal blues. Scoped to the app (.barber-theme) and, on its own page, to the
  * whole document (html.barber-root) so the page behind it (and behind Safari's floating toolbar)
  * is always the app's own color. The public demo page keeps its warm look.
- * Every text pair meets WCAG AA (4.5:1) in both themes.
+ * Controls are filled, never outlined (Apple's system fills): fill and line are translucent so the
+ * same token reads right on the page and on a sheet. Raised marks a selected thumb or an icon disc
+ * sitting on a fill. Every text pair meets WCAG AA (4.5:1) in both themes.
  */
 :root.barber-root,
 .barber-theme {
   --color-paper: #ffffff;
   --color-card: #ffffff;
-  --color-fill: #f1f3f4;
+  --color-fill: rgb(118 118 128 / 0.12);
+  --color-raised: #ffffff;
   --color-ink: #1f1f1f;
   --color-ink-soft: #303134;
-  --color-line: #dadce0;
+  --color-line: rgb(60 60 67 / 0.29);
   --color-muted: #5f6368;
   --color-primary: #0b57d0;
   --color-on-primary: #ffffff;
@@ -93,10 +100,11 @@
     color-scheme: dark;
     --color-paper: #1f1f1f;
     --color-card: #2b2b2e;
-    --color-fill: #303134;
+    --color-fill: rgb(118 118 128 / 0.24);
+    --color-raised: #636366;
     --color-ink: #e3e3e3;
     --color-ink-soft: #3c4043;
-    --color-line: #3c4043;
+    --color-line: rgb(84 84 88 / 0.6);
     --color-muted: #9aa0a6;
     --color-primary: #a8c7fa;
     --color-on-primary: #062e6f;
@@ -139,7 +147,7 @@ body {
   display: none;
 }
 
-/* Pressed feedback without layout shift. */
+/* Pressed feedback without layout shift (demo chrome and the simulated chat). */
 .press {
   touch-action: manipulation;
   transition: background-color 120ms ease-out, opacity 120ms ease-out, color 120ms ease-out;
@@ -148,9 +156,83 @@ body {
   opacity: 0.72;
 }
 
-:focus-visible {
-  outline: 3px solid var(--color-ink);
-  outline-offset: 2px;
+/*
+ * The barber app's press: answers on touch-down with a small dip and springs back,
+ * the way iOS controls do. Rows highlight instead, since a full-width row should not shrink.
+ * Wide elements soften the dip with --tap-scale.
+ */
+.tap {
+  touch-action: manipulation;
+  transition:
+    transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+    background-color 160ms ease,
+    color 160ms ease;
+}
+.tap:active:not(:disabled) {
+  transform: scale(var(--tap-scale, 0.96));
+  transition-duration: 90ms;
+}
+.tap-row {
+  touch-action: manipulation;
+  transition: background-color 160ms ease;
+}
+.tap-row:active:not(:disabled) {
+  background-color: var(--color-fill);
+  transition-duration: 0ms;
+}
+
+/*
+ * The app bar is a material the agenda scrolls under, not an opaque strip with a divider.
+ * Once content is beneath it, a soft fade marks the edge instead of a 1px line.
+ */
+.nav-material {
+  background-color: color-mix(in srgb, var(--color-paper) 80%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+}
+.nav-material::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: 16px;
+  pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--color-paper) 80%, transparent), transparent);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.nav-material[data-scrolled="true"]::after {
+  opacity: 1;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .nav-material {
+    background-color: var(--color-paper);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .nav-material {
+    background-color: var(--color-paper);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .nav-material[data-scrolled="true"] {
+    box-shadow: 0 1px 0 var(--color-muted);
+  }
+}
+
+/* In the base layer so a component can restyle it; one ring, never a ring plus a border. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline-offset: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

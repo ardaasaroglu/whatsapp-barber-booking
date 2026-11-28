@@ -1,7 +1,19 @@
 "use client";
 
-import { CalendarOff, Check, ChevronDown, ChevronRight, Lock, MessageCircle, Phone, Plus, Settings as SettingsIcon, X } from "lucide-react";
-import { Fragment, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { CalendarOff, ChevronDown, ChevronRight, Lock, MessageCircle, Phone, Plus, Settings as SettingsIcon, X } from "lucide-react";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { agendaItems } from "@/core/agenda";
 import { COPY, type Copy } from "@/core/copy";
 import type { AgendaDay, AgendaView } from "@/core/service";
@@ -12,8 +24,11 @@ import { AuthRequiredError, whatsAppLink, type ActionResult, type ScheduleApi } 
 
 /**
  * The barber's single screen, modeled on a phone calendar's agenda: one scrolling list of days,
- * bookings as cards, closed time hatched, free time as a quiet line, a "now" line, and one +
+ * bookings as cards, closed time as a gray block, free time as a quiet line, a "now" line, and one +
  * button in the thumb zone. Every action lives in a bottom sheet, so the list stays calm.
+ * The chrome follows Apple's rules: a translucent bar the list scrolls under (no hard divider),
+ * filled controls instead of outlines, feedback on touch-down, and sheets you can drag away
+ * that leave the way they came in.
  */
 
 type Mode = "book" | "close";
@@ -59,6 +74,13 @@ const cx = (...classes: Array<string | false | null | undefined>) => classes.fil
 const POLL_MS = 60_000;
 const endOf = (time: string) => timeOfMinutes(minutesOf(time) + SLOT_MINUTES);
 
+const SHEET_EXIT_MS = 260;
+const SHEET_SETTLE_MS = 320;
+const EASE_DRAWER = "cubic-bezier(0.32, 0.72, 0, 1)";
+
+/** True while the open sheet slides away, so every sheet leaves along the path it came in on. */
+const SheetLeaving = createContext(false);
+
 type Cached = { view: AgendaView; savedAt: string };
 
 /** Last known agenda in this phone's storage. Never required: storage may be blocked. */
@@ -90,9 +112,13 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
   const [busy, setBusy] = useState(false);
   const [topDate, setTopDate] = useState<string | null>(null);
   const [scrolledDown, setScrolledDown] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [sheetSeq, setSheetSeq] = useState(0);
   const requestRef = useRef(0);
   const loadedAt = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const leaveTimer = useRef<number | undefined>(undefined);
   const scrolled = useRef(false);
 
   const load = useCallback(async () => {
@@ -143,7 +169,9 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     const list = listRef.current;
     const marker = list?.querySelector<HTMLElement>("[data-now]");
     if (!list) return;
-    list.scrollTo({ top: marker ? Math.max(0, marker.offsetTop - 140) : 0, behavior: smooth ? "smooth" : "auto" });
+    // Land "now" a little below the bar, so the day it belongs to stays in view.
+    const bar = headerRef.current?.offsetHeight ?? 0;
+    list.scrollTo({ top: marker ? Math.max(0, marker.offsetTop - bar - 96) : 0, behavior: smooth ? "smooth" : "auto" });
   }, []);
 
   // Opening the app lands on "now". Polling never moves the list.
@@ -203,9 +231,23 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
   // Offline, the agenda is read-only: a tap that cannot reach the server would only confuse.
   const frozen = busy || offline;
   const firstOpenDay = view.days.find((d) => !d.closed)?.date ?? view.today;
-  const closeSheet = () => setSheet(null);
+  // A sheet slides down before it unmounts; the next one always mounts fresh.
+  const openSheet = (next: NonNullable<SheetState>) => {
+    window.clearTimeout(leaveTimer.current);
+    setLeaving(false);
+    setSheet(next);
+    setSheetSeq((n) => n + 1);
+  };
+  const closeSheet = () => {
+    setLeaving(true);
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => {
+      setSheet(null);
+      setLeaving(false);
+    }, SHEET_EXIT_MS);
+  };
   const done = (r: Succeeded) => {
-    setSheet(null);
+    closeSheet();
     if (r.message) showToast(r.message);
   };
 
@@ -223,7 +265,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     if (!appointment) return;
     void run(() => api.cancel(appointment.id), {
       onSuccess: (result) => {
-        setSheet(null);
+        closeSheet();
         const message = t.notifyText(appointment.customerName.split(" ")[0] ?? "", copy.dateTime(date, slot.time));
         showToast(result.message ?? t.cancelled, "info", notifyAction(appointment, message));
       },
@@ -247,9 +289,10 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
     const list = listRef.current;
     if (!list) return;
     setScrolledDown(list.scrollTop > 2);
+    const edge = (headerRef.current?.offsetHeight ?? 0) + 8;
     let current = view.days[0]?.date ?? view.today;
     for (const section of list.querySelectorAll<HTMLElement>("[data-date]")) {
-      if (section.offsetTop - list.scrollTop > 24) break;
+      if (section.offsetTop - list.scrollTop > edge) break;
       current = section.dataset.date ?? current;
     }
     setTopDate(current);
@@ -257,126 +300,132 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
 
   return (
     <div className="barber-theme relative flex h-full flex-col overflow-hidden bg-paper text-ink">
-      <header className={cx("shrink-0 border-b bg-paper pt-[env(safe-area-inset-top)] transition-colors", scrolledDown ? "border-line" : "border-transparent")}>
-        <div className="flex h-16 items-center gap-1 pr-2 pl-5">
-          <h1 className="min-w-0 flex-1 truncate text-[22px] font-medium tracking-[-0.01em]">{copy.monthName(topDate ?? view.today)}</h1>
-          <button onClick={() => scrollToNow(true)} aria-label={t.goToToday} className="press grid h-12 w-12 place-items-center rounded-full">
-            <span className="grid h-[26px] w-[26px] place-items-center rounded-[6px] border-[1.75px] border-ink text-[12px] leading-none font-semibold tabular-nums">
-              {Number(view.today.slice(8, 10))}
-            </span>
-          </button>
-          <button
-            onClick={() => setSheet({ kind: "settings" })}
-            disabled={offline}
-            aria-label={t.settings}
-            className="press grid h-12 w-12 place-items-center rounded-full disabled:opacity-40"
-          >
-            <SettingsIcon size={22} strokeWidth={1.75} aria-hidden />
-          </button>
-        </div>
-        {offline && (
-          <p role="status" className="bg-ink-soft px-5 py-2 text-center text-[14px] font-medium text-white">
-            {savedAt ? t.offlineSaved(istanbulTime(new Date(savedAt))) : t.offline}
-          </p>
-        )}
-      </header>
+      <div ref={listRef} onScroll={onListScroll} className="relative flex-1 overflow-y-auto overscroll-contain">
+        <header ref={headerRef} data-scrolled={scrolledDown} className="nav-material sticky top-0 z-10 pt-[env(safe-area-inset-top)]">
+          <div className="flex h-14 items-center gap-1 pr-2 pl-5">
+            <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em]">{copy.monthName(topDate ?? view.today)}</h1>
+            <button onClick={() => scrollToNow(true)} aria-label={t.goToToday} className="tap grid h-12 w-12 place-items-center rounded-full">
+              <span className="grid h-[22px] w-[22px] place-items-center rounded-[6px] border-[1.75px] border-current text-[11px] leading-none font-semibold tabular-nums">
+                {Number(view.today.slice(8, 10))}
+              </span>
+            </button>
+            <button
+              onClick={() => openSheet({ kind: "settings" })}
+              disabled={offline}
+              aria-label={t.settings}
+              className="tap grid h-12 w-12 place-items-center rounded-full disabled:opacity-40"
+            >
+              <SettingsIcon size={22} strokeWidth={1.75} aria-hidden />
+            </button>
+          </div>
+          {offline && (
+            <p role="status" className="bg-ink-soft px-5 py-2 text-center text-[14px] font-medium text-white">
+              {savedAt ? t.offlineSaved(istanbulTime(new Date(savedAt))) : t.offline}
+            </p>
+          )}
+        </header>
 
-      <div ref={listRef} onScroll={onListScroll} className="relative flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-32">
-        {view.days.map((day, index) => (
-          <Fragment key={day.date}>
-            {index > 0 && weekdayOf(day.date) === 1 && (
-              <p className="pt-6 pb-2 pl-[68px] text-[12px] font-medium tracking-[0.06em] text-muted uppercase">
-                {t.weekRange(copy.dayMonth(day.date), copy.dayMonth(addDays(day.date, 6)))}
-              </p>
-            )}
-            <DaySection
-              day={day}
-              isToday={index === 0}
-              copy={copy}
-              frozen={frozen}
-              onDay={() => setSheet({ kind: "day", day })}
-              onBooking={(slot) => setSheet({ kind: "booking", date: day.date, slot })}
-              onClosed={(from, to, ids) => setSheet({ kind: "closed", date: day.date, from, to, ids })}
-              onFree={(time) => setSheet({ kind: "add", date: day.date, time, mode: "book" })}
-            />
-          </Fragment>
-        ))}
+        <div className="px-4 pt-1 pb-32">
+          {view.days.map((day, index) => (
+            <Fragment key={day.date}>
+              {index > 0 && weekdayOf(day.date) === 1 && (
+                <p className="pt-6 pb-2 pl-[68px] text-[12px] font-medium tracking-[0.06em] text-muted uppercase">
+                  {t.weekRange(copy.dayMonth(day.date), copy.dayMonth(addDays(day.date, 6)))}
+                </p>
+              )}
+              <DaySection
+                day={day}
+                isToday={index === 0}
+                copy={copy}
+                frozen={frozen}
+                onDay={() => openSheet({ kind: "day", day })}
+                onBooking={(slot) => openSheet({ kind: "booking", date: day.date, slot })}
+                onClosed={(from, to, ids) => openSheet({ kind: "closed", date: day.date, from, to, ids })}
+                onFree={(time) => openSheet({ kind: "add", date: day.date, time, mode: "book" })}
+              />
+            </Fragment>
+          ))}
+        </div>
       </div>
 
       <button
-        onClick={() => setSheet({ kind: "add", date: firstOpenDay, mode: "book" })}
+        onClick={() => openSheet({ kind: "add", date: firstOpenDay, mode: "book" })}
         disabled={frozen}
         aria-label={t.fabLabel}
-        className="press absolute right-4 bottom-[calc(16px+env(safe-area-inset-bottom))] z-10 grid h-14 w-14 place-items-center rounded-2xl bg-fab text-on-fab shadow-[0_4px_8px_3px_rgb(0_0_0/0.15),0_1px_3px_rgb(0_0_0/0.3)] disabled:opacity-40"
+        className="tap absolute right-4 bottom-[calc(16px+env(safe-area-inset-bottom))] z-10 grid h-14 w-14 place-items-center rounded-2xl bg-fab text-on-fab shadow-[0_4px_8px_3px_rgb(0_0_0/0.15),0_1px_3px_rgb(0_0_0/0.3)] disabled:opacity-40"
       >
         <Plus size={26} strokeWidth={2} aria-hidden />
       </button>
 
       <ToastView toast={toast} />
 
-      {sheet?.kind === "add" && (
-        <AddSheet
-          key={`${sheet.date}-${sheet.time ?? ""}`}
-          copy={copy}
-          view={view}
-          initial={sheet}
-          busy={frozen}
-          onClose={closeSheet}
-          onSubmit={({ mode, date, start, end, name }) =>
-            run(
-              () =>
-                mode === "book"
-                  ? api.addBooking(date, start, name)
-                  : end
-                    ? api.blockRange(date, start, endOf(end))
-                    : api.blockSlot(date, start),
-              { inlineError: true, onSuccess: done },
-            )
-          }
-          failureText={failureText}
-        />
-      )}
-      {sheet?.kind === "booking" && (
-        <BookingSheet
-          copy={copy}
-          date={sheet.date}
-          slot={sheet.slot}
-          demo={demo}
-          busy={frozen}
-          onClose={closeSheet}
-          onCancel={() => cancelBooking(sheet.date, sheet.slot)}
-          onDemoNotice={() => showToast(t.callDisabledInDemo)}
-        />
-      )}
-      {sheet?.kind === "closed" && (
-        <Sheet title={`${t.blocked} · ${sheet.from}-${sheet.to}`} dismissLabel={t.dismiss} onClose={closeSheet}>
-          <p className="text-[15px] text-muted">{copy.dayLong(sheet.date)}</p>
-          <PrimaryButton type="button" disabled={frozen} onClick={() => openRange(sheet.ids)}>
-            {t.openRange}
-          </PrimaryButton>
-        </Sheet>
-      )}
-      {sheet?.kind === "day" && (
-        <DaySheet
-          copy={copy}
-          day={sheet.day}
-          settings={view.settings}
-          busy={frozen}
-          onClose={closeSheet}
-          onToggle={() => void run(() => api.toggleClosure(sheet.day.date), { onSuccess: done })}
-          onAdd={() => setSheet({ kind: "add", date: sheet.day.date, mode: "book" })}
-        />
-      )}
-      {sheet?.kind === "settings" && (
-        <SettingsSheet
-          copy={copy}
-          shopName={shopName}
-          settings={view.settings}
-          busy={frozen}
-          onClose={closeSheet}
-          onSubmit={(next) => void run(() => api.saveSettings(next), { onSuccess: done })}
-        />
-      )}
+      <SheetLeaving.Provider value={leaving}>
+        <Fragment key={sheetSeq}>
+          {sheet?.kind === "add" && (
+            <AddSheet
+              key={`${sheet.date}-${sheet.time ?? ""}`}
+              copy={copy}
+              view={view}
+              initial={sheet}
+              busy={frozen}
+              onClose={closeSheet}
+              onSubmit={({ mode, date, start, end, name }) =>
+                run(
+                  () =>
+                    mode === "book"
+                      ? api.addBooking(date, start, name)
+                      : end
+                        ? api.blockRange(date, start, endOf(end))
+                        : api.blockSlot(date, start),
+                  { inlineError: true, onSuccess: done },
+                )
+              }
+              failureText={failureText}
+            />
+          )}
+          {sheet?.kind === "booking" && (
+            <BookingSheet
+              copy={copy}
+              date={sheet.date}
+              slot={sheet.slot}
+              demo={demo}
+              busy={frozen}
+              onClose={closeSheet}
+              onCancel={() => cancelBooking(sheet.date, sheet.slot)}
+              onDemoNotice={() => showToast(t.callDisabledInDemo)}
+            />
+          )}
+          {sheet?.kind === "closed" && (
+            <Sheet title={`${t.blocked} · ${sheet.from}-${sheet.to}`} dismissLabel={t.dismiss} onClose={closeSheet}>
+              <p className="text-[15px] text-muted">{copy.dayLong(sheet.date)}</p>
+              <PrimaryButton type="button" disabled={frozen} onClick={() => openRange(sheet.ids)}>
+                {t.openRange}
+              </PrimaryButton>
+            </Sheet>
+          )}
+          {sheet?.kind === "day" && (
+            <DaySheet
+              copy={copy}
+              day={sheet.day}
+              settings={view.settings}
+              busy={frozen}
+              onClose={closeSheet}
+              onToggle={() => void run(() => api.toggleClosure(sheet.day.date), { onSuccess: done })}
+              onAdd={() => openSheet({ kind: "add", date: sheet.day.date, mode: "book" })}
+            />
+          )}
+          {sheet?.kind === "settings" && (
+            <SettingsSheet
+              copy={copy}
+              shopName={shopName}
+              settings={view.settings}
+              busy={frozen}
+              onClose={closeSheet}
+              onSubmit={(next) => void run(() => api.saveSettings(next), { onSuccess: done })}
+            />
+          )}
+        </Fragment>
+      </SheetLeaving.Provider>
     </div>
   );
 }
@@ -406,7 +455,7 @@ function DaySection({
 
   return (
     <section data-date={day.date} aria-label={copy.dayLong(day.date)} className="flex gap-3 py-2.5">
-      <button onClick={onDay} aria-label={copy.dayLong(day.date)} className="press flex w-14 shrink-0 flex-col items-center self-start pt-0.5">
+      <button onClick={onDay} aria-label={copy.dayLong(day.date)} className="tap flex w-14 shrink-0 flex-col items-center self-start pt-0.5">
         <span className={cx("text-[12px] font-medium tracking-[0.06em] uppercase", isToday ? "text-primary" : "text-muted")}>
           {copy.weekdaysShort[weekdayOf(day.date)]}
         </span>
@@ -422,7 +471,7 @@ function DaySection({
 
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-[3px]">
         {day.closed && (
-          <button onClick={onDay} className="press flex min-h-11 items-center gap-2 rounded-[10px] px-3 text-left text-muted">
+          <button onClick={onDay} className="tap-row flex min-h-11 items-center gap-2 rounded-[10px] px-3 text-left text-muted">
             <CalendarOff size={16} strokeWidth={1.75} className="shrink-0" aria-hidden />
             <span className="text-[15px]">{day.closed === "WEEKLY" ? t.weeklyOffShort : t.closureShort}</span>
           </button>
@@ -444,7 +493,7 @@ function DaySection({
                 onClick={() => onBooking(item.slot)}
                 aria-label={`${item.from}, ${a.customerName}${fromWhatsApp ? `, ${t.whatsapp}` : ""}`}
                 className={cx(
-                  "press flex min-h-[58px] w-full items-center gap-3 rounded-[10px] bg-event py-2 pr-3 pl-4 text-left text-on-event",
+                  "tap flex min-h-[58px] w-full items-center gap-3 rounded-[10px] bg-event py-2 pr-3 pl-4 text-left text-on-event [--tap-scale:0.98]",
                   item.slot.isPast && "opacity-50",
                 )}
               >
@@ -468,7 +517,7 @@ function DaySection({
                 key={item.key}
                 onClick={() => onClosed(item.from, item.to, item.ids)}
                 disabled={item.isPast}
-                className={cx("press flex min-h-[52px] w-full items-center gap-2.5 rounded-[10px] bg-fill px-4 text-left text-muted", item.isPast && "opacity-50")}
+                className={cx("tap flex min-h-[52px] w-full items-center gap-2.5 rounded-[10px] bg-fill px-4 text-left text-muted [--tap-scale:0.98]", item.isPast && "opacity-50")}
               >
                 <Lock size={15} strokeWidth={2} className="shrink-0" aria-hidden />
                 <span className="text-[15px] font-medium">{t.blocked}</span>
@@ -483,7 +532,7 @@ function DaySection({
               key={item.key}
               onClick={() => onFree(item.from)}
               disabled={frozen}
-              className="press flex min-h-11 w-full items-center gap-2 rounded-[10px] px-3 text-left text-muted disabled:opacity-60"
+              className="tap-row flex min-h-11 w-full items-center gap-2 rounded-[10px] px-3 text-left text-muted disabled:opacity-60"
             >
               <Plus size={16} strokeWidth={2} className="shrink-0" aria-hidden />
               <span className="text-[15px]">
@@ -513,11 +562,11 @@ function ToastView({ toast }: { toast: Toast | null }) {
           <p className="flex-1 py-1.5 text-[14px] leading-snug">{toast.text}</p>
           {toast.action &&
             (toast.action.href ? (
-              <a href={toast.action.href} target="_blank" rel="noopener noreferrer" className="press inline-flex h-11 shrink-0 items-center rounded-full px-3 text-[14px] font-medium text-[#a8c7fa]">
+              <a href={toast.action.href} target="_blank" rel="noopener noreferrer" className="tap inline-flex h-11 shrink-0 items-center rounded-full px-3 text-[14px] font-medium text-[#a8c7fa]">
                 {toast.action.label}
               </a>
             ) : (
-              <button onClick={toast.action.onClick} className="press inline-flex h-11 shrink-0 items-center rounded-full px-3 text-[14px] font-medium text-[#a8c7fa]">
+              <button onClick={toast.action.onClick} className="tap inline-flex h-11 shrink-0 items-center rounded-full px-3 text-[14px] font-medium text-[#a8c7fa]">
                 {toast.action.label}
               </button>
             ))}
@@ -527,9 +576,30 @@ function ToastView({ toast }: { toast: Toast | null }) {
   );
 }
 
+/** Past the top, a drag stretches less and less: real things slow down before they stop (Apple's rubber band). */
+const rubberband = (distance: number, dimension: number) => (distance * dimension * 0.55) / (dimension + 0.55 * distance);
+
+/** Stops a running animation where it is on screen, so the next move starts from what the eye sees. */
+function freeze(el: HTMLElement) {
+  for (const animation of el.getAnimations()) {
+    try {
+      animation.commitStyles();
+    } catch {
+      // Not rendered: nothing to keep.
+    }
+    animation.cancel();
+  }
+  el.getBoundingClientRect();
+}
+
+type Drag = { id: number; startY: number; lastY: number; lastT: number; velocity: number; offset: number };
+
 function Sheet({ title, dismissLabel, onClose, children }: { title: string; dismissLabel: string; onClose: () => void; children: ReactNode }) {
   const titleId = useId();
+  const leaving = useContext(SheetLeaving);
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag | null>(null);
   const closeRef = useRef(onClose);
   useEffect(() => {
     closeRef.current = onClose;
@@ -543,28 +613,96 @@ function Sheet({ title, dismissLabel, onClose, children }: { title: string; dism
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /** Moves the panel and dims the scrim to match, straight on the DOM: this runs on every pointer move. */
+  const place = (offset: number, ms: number) => {
+    const panel = panelRef.current;
+    const scrim = scrimRef.current;
+    if (!panel || !scrim) return;
+    panel.style.transition = ms ? `transform ${ms}ms ${EASE_DRAWER}` : "none";
+    scrim.style.transition = ms ? `opacity ${ms}ms ease-out` : "none";
+    panel.style.transform = offset ? `translateY(${offset}px)` : "none";
+    scrim.style.opacity = String(1 - Math.min(1, Math.max(0, offset) / panel.offsetHeight));
+  };
+
+  // Leaving slides down from wherever the panel is now, so a released drag flows straight into the exit.
+  useEffect(() => {
+    const panel = panelRef.current;
+    const scrim = scrimRef.current;
+    if (!leaving || !panel || !scrim) return;
+    drag.current = null;
+    freeze(panel);
+    freeze(scrim);
+    panel.style.transition = `transform ${SHEET_EXIT_MS}ms ${EASE_DRAWER}`;
+    panel.style.transform = "translateY(100%)";
+    scrim.style.transition = `opacity ${SHEET_EXIT_MS}ms ease-out`;
+    scrim.style.opacity = "0";
+  }, [leaving]);
+
+  // Drag by the grabber or the title row; the content below keeps its own scrolling.
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const panel = panelRef.current;
+    const scrim = scrimRef.current;
+    if (leaving || !panel || !scrim || !event.isPrimary || (event.target as HTMLElement).closest("button")) return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // The pointer is already gone: the drag still tracks while it stays over the handle.
+    }
+    freeze(panel);
+    freeze(scrim);
+    const current = new DOMMatrixReadOnly(getComputedStyle(panel).transform).m42;
+    drag.current = { id: event.pointerId, startY: event.clientY - current, lastY: event.clientY, lastT: event.timeStamp, velocity: 0, offset: current };
+  };
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    const panel = panelRef.current;
+    if (!d || !panel || event.pointerId !== d.id) return;
+    const raw = event.clientY - d.startY;
+    const offset = raw >= 0 ? raw : -rubberband(-raw, panel.offsetHeight);
+    const dt = event.timeStamp - d.lastT;
+    if (dt > 0) d.velocity = 0.7 * ((event.clientY - d.lastY) / dt) + 0.3 * d.velocity;
+    d.lastY = event.clientY;
+    d.lastT = event.timeStamp;
+    d.offset = offset;
+    place(offset, 0);
+  };
+  const onPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    const panel = panelRef.current;
+    if (!d || !panel || event.pointerId !== d.id) return;
+    drag.current = null;
+    // Apple's momentum projection: where the sheet would coast to with scroll-like deceleration (0.998).
+    // A pause before lifting the finger means no flick.
+    const velocity = event.timeStamp - d.lastT < 100 ? d.velocity : 0;
+    const projected = d.offset + velocity * 499;
+    if (event.type === "pointerup" && d.offset > 8 && projected > Math.min(panel.offsetHeight / 3, 160)) closeRef.current();
+    else place(0, SHEET_SETTLE_MS);
+  };
+
   return (
-    <div className="absolute inset-0 z-30 flex flex-col justify-end">
-      <div className="absolute inset-0 animate-fade-in bg-black/45" onClick={onClose} aria-hidden />
+    <div className={cx("absolute inset-0 z-30 flex flex-col justify-end", leaving && "pointer-events-none")}>
+      <div ref={scrimRef} className="absolute inset-0 animate-scrim-in bg-black/40" onClick={onClose} aria-hidden />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative flex max-h-[92%] animate-sheet-in flex-col rounded-t-[28px] bg-card shadow-sheet"
+        className="relative flex max-h-[92%] animate-drawer-in flex-col rounded-t-[28px] bg-card shadow-sheet after:absolute after:inset-x-0 after:top-full after:h-40 after:bg-card"
       >
-        <div className="shrink-0 px-5 pt-3">
-          <div className="mx-auto h-1 w-8 rounded-full bg-muted/40" aria-hidden />
-          <div className="mt-2.5 flex items-center justify-between gap-3">
-            <h2 id={titleId} className="truncate text-[20px] font-medium tracking-[-0.01em]">
+        <div onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} className="shrink-0 touch-none px-5 pt-2 select-none">
+          <div className="mx-auto h-[5px] w-9 rounded-full bg-muted/35" aria-hidden />
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <h2 id={titleId} className="truncate text-[20px] font-semibold tracking-[-0.015em]">
               {title}
             </h2>
-            <button onClick={onClose} aria-label={dismissLabel} className="press -mr-2.5 grid h-12 w-12 shrink-0 place-items-center rounded-full text-muted">
-              <X size={22} strokeWidth={1.75} aria-hidden />
+            <button onClick={onClose} aria-label={dismissLabel} className="tap -mr-2 grid h-11 w-11 shrink-0 place-items-center rounded-full">
+              <span className="grid h-[30px] w-[30px] place-items-center rounded-full bg-fill text-muted">
+                <X size={17} strokeWidth={2.5} aria-hidden />
+              </span>
             </button>
           </div>
         </div>
-        <div className="overflow-y-auto px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">{children}</div>
+        <div className="overflow-y-auto overscroll-contain px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">{children}</div>
       </div>
     </div>
   );
@@ -572,7 +710,12 @@ function Sheet({ title, dismissLabel, onClose, children }: { title: string; dism
 
 function PrimaryButton({ children, disabled, type = "submit", onClick }: { children: ReactNode; disabled?: boolean; type?: "submit" | "button"; onClick?: () => void }) {
   return (
-    <button type={type} onClick={onClick} disabled={disabled} className="press mt-6 h-14 w-full rounded-full bg-primary text-[16px] font-medium text-on-primary disabled:opacity-40">
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      className="tap mt-6 h-14 w-full rounded-full bg-primary text-[16px] font-semibold text-on-primary [--tap-scale:0.98] disabled:bg-fill disabled:text-muted"
+    >
       {children}
     </button>
   );
@@ -642,8 +785,16 @@ function AddSheet({
   return (
     <Sheet title={t.newEntry} dismissLabel={t.dismiss} onClose={onClose}>
       <form onSubmit={submit}>
-        <div role="group" aria-label={t.newEntry} className="grid grid-cols-2 overflow-hidden rounded-full border border-line">
-          {(["book", "close"] as const).map((m, i) => (
+        {/* iOS segmented control: one filled track, a raised thumb that slides to the choice. */}
+        <div role="group" aria-label={t.newEntry} className="relative grid grid-cols-2 rounded-full bg-fill p-1">
+          <span
+            aria-hidden
+            className={cx(
+              "absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-raised shadow-[0_1px_2px_rgb(0_0_0/0.1),0_3px_8px_rgb(0_0_0/0.08)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
+              mode === "close" && "translate-x-full",
+            )}
+          />
+          {(["book", "close"] as const).map((m) => (
             <button
               key={m}
               type="button"
@@ -653,13 +804,8 @@ function AddSheet({
                 setEnd(null);
                 setError(null);
               }}
-              className={cx(
-                "press flex h-12 items-center justify-center gap-1.5 text-[15px] font-medium",
-                i > 0 && "border-l border-line",
-                mode === m ? "bg-fab text-on-fab" : "text-ink",
-              )}
+              className={cx("relative h-11 rounded-full text-[15px] transition-colors", mode === m ? "font-semibold text-ink" : "font-medium text-muted")}
             >
-              {mode === m && <Check size={17} strokeWidth={2.25} aria-hidden />}
               {m === "book" ? t.modeBook : t.modeClose}
             </button>
           ))}
@@ -683,8 +829,8 @@ function AddSheet({
                   setError(null);
                 }}
                 className={cx(
-                  "press flex h-16 w-[58px] shrink-0 flex-col items-center justify-center rounded-2xl text-center",
-                  selected ? "bg-primary text-on-primary" : d.closed ? "text-muted opacity-45" : "border border-line",
+                  "tap flex h-16 w-[58px] shrink-0 flex-col items-center justify-center rounded-2xl text-center",
+                  selected ? "bg-primary text-on-primary" : d.closed ? "text-muted opacity-45" : "bg-fill text-ink",
                 )}
               >
                 <span className="text-[12px] leading-none font-medium">{label.top}</span>
@@ -711,14 +857,14 @@ function AddSheet({
                   aria-pressed={selected}
                   onClick={() => tap(s.time)}
                   className={cx(
-                    "press h-12 rounded-xl text-[16px] font-medium tabular-nums",
+                    "tap h-12 rounded-xl text-[16px] font-medium tabular-nums",
                     selected
                       ? "bg-primary text-on-primary"
                       : inRange(s.time)
                         ? "bg-fab text-on-fab"
                         : taken
                           ? "text-muted line-through opacity-50"
-                          : "border border-line",
+                          : "bg-fill text-ink",
                   )}
                 >
                   {s.time}
@@ -744,7 +890,7 @@ function AddSheet({
               autoCapitalize="words"
               enterKeyHint="done"
               placeholder={t.defaultName}
-              className="mt-2 h-14 w-full rounded-xl border border-line bg-card px-4 text-[17px] text-ink outline-none placeholder:text-muted focus:border-2 focus:border-primary"
+              className="mt-2 h-14 w-full rounded-xl bg-fill px-4 text-[17px] text-ink placeholder:text-muted"
             />
           </>
         )}
@@ -801,25 +947,31 @@ function BookingSheet({
         {copy.dayLong(date)} · {slot.time}-{endOf(slot.time)} · {a.source === "WHATSAPP" ? t.whatsapp : t.manual}
       </p>
 
+      {/* One inset grouped list: a filled card, rows split by a hairline that starts at the text. */}
       {rows.length > 0 && (
-        <div className="mt-5 overflow-hidden rounded-2xl border border-line">
+        <div className="mt-5 overflow-hidden rounded-2xl bg-fill">
           {rows.map((row, i) => {
             const inner = (
               <>
-                <span className="grid h-9 w-9 place-items-center rounded-full bg-fill">{row.icon}</span>
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-raised">{row.icon}</span>
                 <span className="flex-1 text-[16px]">{row.label}</span>
                 <ChevronRight size={18} className="text-muted" aria-hidden />
               </>
             );
-            const className = cx("press flex h-14 w-full items-center gap-3 px-4 text-left", i > 0 && "border-t border-line");
-            return demo ? (
-              <button key={row.key} type="button" onClick={onDemoNotice} className={className}>
-                {inner}
-              </button>
-            ) : (
-              <a key={row.key} href={row.href} target={row.key === "wa" ? "_blank" : undefined} rel="noopener noreferrer" className={className}>
-                {inner}
-              </a>
+            const className = "tap-row flex h-14 w-full items-center gap-3 px-4 text-left";
+            return (
+              <Fragment key={row.key}>
+                {i > 0 && <div aria-hidden className="ml-16 border-t-[0.5px] border-line" />}
+                {demo ? (
+                  <button type="button" onClick={onDemoNotice} className={className}>
+                    {inner}
+                  </button>
+                ) : (
+                  <a href={row.href} target={row.key === "wa" ? "_blank" : undefined} rel="noopener noreferrer" className={className}>
+                    {inner}
+                  </a>
+                )}
+              </Fragment>
             );
           })}
         </div>
@@ -831,8 +983,8 @@ function BookingSheet({
           disabled={busy}
           onClick={() => (confirming ? onCancel() : setConfirming(true))}
           className={cx(
-            "press mt-6 h-14 w-full rounded-full text-[16px] font-medium disabled:opacity-40",
-            confirming ? "bg-danger text-on-danger" : "border border-line text-danger",
+            "tap mt-6 h-14 w-full rounded-full text-[16px] font-semibold [--tap-scale:0.98] disabled:opacity-40",
+            confirming ? "bg-danger text-on-danger" : "bg-fill text-danger",
           )}
         >
           {confirming ? t.confirmCancelBooking : t.cancelBooking}
@@ -875,8 +1027,8 @@ function DaySheet({
           disabled={busy}
           onClick={onToggle}
           className={cx(
-            "press h-14 w-full rounded-full text-[16px] font-medium disabled:opacity-40",
-            day.closed ? "mt-6 bg-primary text-on-primary" : "mt-3 border border-line text-primary",
+            "tap h-14 w-full rounded-full text-[16px] font-semibold [--tap-scale:0.98] disabled:opacity-40",
+            day.closed ? "mt-6 bg-primary text-on-primary" : "mt-3 bg-fill text-primary",
           )}
         >
           {day.closed === "CLOSURE" ? t.openShop : t.closeShop}
@@ -898,7 +1050,7 @@ function TimeSelect({ label, value, options, onChange }: { label: string; value:
           id={id}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="h-14 w-full appearance-none rounded-xl border border-line bg-card pr-10 pl-4 text-[17px] text-ink tabular-nums outline-none focus:border-2 focus:border-primary"
+          className="h-14 w-full appearance-none rounded-xl bg-fill pr-10 pl-4 text-[17px] text-ink tabular-nums"
         >
           {options.map((o) => (
             <option key={o} value={o}>
@@ -962,7 +1114,7 @@ function SettingsSheet({
               type="button"
               aria-pressed={isOff}
               onClick={() => setOff(isOff ? off.filter((d) => d !== day) : [...off, day])}
-              className={cx("press h-12 rounded-xl text-[15px] font-medium", isOff ? "bg-primary text-on-primary" : "border border-line")}
+              className={cx("tap h-12 rounded-xl text-[15px] font-medium", isOff ? "bg-primary text-on-primary" : "bg-fill text-ink")}
             >
               {copy.weekdaysShort[day]}
             </button>
