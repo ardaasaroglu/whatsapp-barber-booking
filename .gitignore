@@ -49,3 +49,6 @@ next-env.d.ts
 # local tooling
 /.claude/
 !.env.example
+
+# Crash dumps from Git Bash tools
+*.stackdump
