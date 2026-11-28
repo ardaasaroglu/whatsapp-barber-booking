@@ -8,9 +8,17 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   // PGlite (local development database) ships WebAssembly; load it from node_modules as is.
   serverExternalPackages: ["@electric-sql/pglite"],
-  // The public demo address opens straight on the demo, never on the shop's sign-in page.
+  // The public demo address serves the demo and nothing else: the shop's sign-in, legal pages, API and
+  // install manifest (which carry its real name) all send visitors back to /demo. Icons and assets stay.
   async redirects() {
-    return [{ source: "/", has: [{ type: "host", value: DEMO_HOST }], destination: "/demo", permanent: false }];
+    return [
+      {
+        source: "/:path((?!demo(?:/|$)|_next/|icon|apple-icon|pwa-|favicon\\.ico).*)",
+        has: [{ type: "host", value: DEMO_HOST }],
+        destination: "/demo",
+        permanent: false,
+      },
+    ];
   },
   turbopack: {
     rules: {

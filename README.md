@@ -18,9 +18,11 @@ So I asked a few questions from the chair. How do bookings reach him? Mostly cal
 
 By the end of the haircut the solution was clear in my head, so I ran it past him: customers keep messaging him on WhatsApp, a bot offers the free times, and his day lives on his phone instead of on paper. We settled the limits before I left the chair: no monthly cost, his own number, nothing new to learn.
 
-I went home and built it over the weekend. He has it now, and it's in active use.
+I went home, built it over the weekend and sent it to him. He was impressed at first sight, and it's in active use at the shop.
 
 A real problem, solved in a weekend. Spotting problems like this in everyday life, and actually solving them, is what makes product work feel good.
+
+**Your turn:** open the [live demo](https://whatsapp-barber-booking.vercel.app) on your phone and book a haircut in two taps. If your barber still keeps a notebook, show it to him. Setting it up for a shop takes about an hour and costs $0 a month ([here's how](#deploy-it-for-a-shop)).
 
 This repo is the product thinking behind it as much as the code.
 
