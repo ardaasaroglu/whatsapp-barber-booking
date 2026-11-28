@@ -112,4 +112,43 @@ describe.each(repoFactories)("%s repo contract", (_name, makeRepo) => {
     await repo.clearLoginFailures();
     expect(await repo.countLoginFailures(since)).toBe(0);
   });
+
+  it("counts a day of activity for the daily report", async () => {
+    const repo = await makeRepo();
+    const since = new Date(Date.now() - 60_000).toISOString();
+    const monthStart = new Date(Date.now() - 86_400_000).toISOString();
+    const wa = await repo.createAppointment(booking(at("11:00"), { source: "WHATSAPP", waSenderId: "US.1", customerPhone: "905551112233" }));
+    await repo.createAppointment(booking(at("11:30")));
+    await repo.createBlocks([at("15:00")]);
+    if (!wa.ok) throw new Error("setup failed");
+    await repo.cancelAppointment(wa.appointment.id);
+    await repo.markMessageProcessed("wamid.1");
+    await repo.log("wa_sent");
+    await repo.log("wa_sent");
+    await repo.log("wa_failed", "Meta answered 401");
+    await repo.log("error", "GET /api/agenda: boom");
+    await repo.log("signin");
+
+    const activity = await repo.activity(since, monthStart);
+    expect(activity).toMatchObject({ bookingsWhatsApp: 1, bookingsManual: 1, cancellations: 1, messagesIn: 1, sentThisMonth: 2 });
+    expect(activity.counts).toEqual({ error: 1, signin: 1, signin_failed: 0, wa_sent: 2, wa_failed: 1 });
+    expect(activity.latestProblems.map((p) => p.detail)).toEqual(["GET /api/agenda: boom", "Meta answered 401"]);
+  });
+
+  it("prunes old technical rows and keeps bookings", async () => {
+    const repo = await makeRepo();
+    const kept = await repo.createAppointment(booking(at("11:00")));
+    await repo.createBlocks([at("15:00")]);
+    await repo.markMessageProcessed("wamid.old");
+    await repo.log("wa_sent");
+    await repo.recordLoginFailure();
+
+    expect(await repo.prune(new Date().toISOString())).toBe(0);
+    // 60 days on: the log line, the message id, the failure and the past closed slot are gone.
+    const later = new Date(Math.max(Date.now(), Date.parse(at("15:00"))) + 60 * 86_400_000).toISOString();
+    expect(await repo.prune(later)).toBe(4);
+    if (!kept.ok) throw new Error("setup failed");
+    expect((await repo.getAppointment(kept.appointment.id))?.status).toBe("CONFIRMED");
+    expect(await repo.markMessageProcessed("wamid.old")).toBe(true);
+  });
 });

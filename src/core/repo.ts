@@ -6,6 +6,29 @@ export type BookResult =
   | { ok: true; appointment: Appointment; replaced: Appointment[] }
   | { ok: false; reason: "TAKEN" };
 
+/** What the app writes to its own small log: failures, and the counts the daily report needs. */
+export type LogKind = "error" | "signin" | "signin_failed" | "wa_sent" | "wa_failed";
+export const LOG_KINDS: LogKind[] = ["error", "signin", "signin_failed", "wa_sent", "wa_failed"];
+
+/** One day in numbers, for the daily report. Counts only: no names or phone numbers leave the database. */
+export interface Activity {
+  bookingsWhatsApp: number;
+  bookingsManual: number;
+  /** Bookings cancelled in the window: by the barber, the customer, or a time change. */
+  cancellations: number;
+  /** Customer messages the webhook received in the window. */
+  messagesIn: number;
+  /** Log lines in the window, per kind. */
+  counts: Record<LogKind, number>;
+  /** WhatsApp messages sent since the month began: Meta's free tier counts these. */
+  sentThisMonth: number;
+  /** The latest failures in the window, newest first. */
+  latestProblems: { at: string; kind: LogKind; detail: string }[];
+}
+
+/** How long technical rows are kept. Bookings are kept: they are the shop's history. */
+export const RETENTION_DAYS = { log: 45, messageIds: 30, loginFailures: 1, pastClosedTime: 30 } as const;
+
 /**
  * Storage contract. PgRepo (Postgres, production) and MemoryRepo (browser demo, tests)
  * both implement it, and the same contract tests run against both.
@@ -43,4 +66,11 @@ export interface Repo {
   recordLoginFailure(): Promise<void>;
   /** A correct PIN resets the lockout count. */
   clearLoginFailures(): Promise<void>;
+
+  /** Adds a line to the app log. */
+  log(kind: LogKind, detail?: string): Promise<void>;
+  /** Counts for the daily report: activity since `sinceIso`, WhatsApp sends since `monthStartIso`. */
+  activity(sinceIso: string, monthStartIso: string): Promise<Activity>;
+  /** Deletes rows nobody needs any more (see RETENTION_DAYS) and returns how many. Bookings stay. */
+  prune(nowIso: string): Promise<number>;
 }

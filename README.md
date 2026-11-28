@@ -137,8 +137,9 @@ Checked against Meta's documentation in November 2026:
 ## Reliability
 
 * **WhatsApp degrades safely.** If the server is down, customers' messages still reach the barber's WhatsApp Business app. The bot just goes quiet.
-* **The app opens offline.** A service worker keeps the app itself, and the app keeps the last 14 loaded days on the phone. Without a connection it shows that copy, read-only, with the time it was saved.
-* **Failures are not silent.** A daily check (Vercel cron, around 09:00 Istanbul) tests the database and the WhatsApp token, and sends a Telegram alert if either fails.
+* **The app opens instantly, even offline.** A service worker keeps the app itself, and the app keeps the last 14 loaded days on the phone. It opens on that copy and refreshes behind it, so a sleeping database never shows as a wait. Without a connection the copy stays, read-only, with the time it was saved.
+* **A report every morning.** A Vercel cron (around 09:00 Istanbul) checks the database and the WhatsApp token, counts the last 24 hours (bookings by source, cancellations, bot messages in and out, sign-ins, errors) and the month's WhatsApp messages against the free tier, then sends one Telegram message, all good or not. Errors thrown anywhere on the server are kept in a small log for it. A morning without the message means the server or the cron is down.
+* **It stays small.** The same job deletes what nobody needs: log lines after 45 days, WhatsApp message ids after 30, wrong-PIN records after a day, past closed time after 30 days. Bookings are kept as the shop's history.
 * **Zero-ops database.** Tables are created on first run. The functions run in Frankfurt (`vercel.json`), next to the database and close to Istanbul.
 * **Portable.** Plain Next.js and Postgres. Moving hosts is about an hour of work; the only friction is the URL on his home screen and in the Meta webhook settings.
 
@@ -214,7 +215,7 @@ About an hour, $0 a month.
 2. **Database.** In the Vercel project, open Storage, add Neon (free) and connect it. Pick the region nearest your shop (Frankfurt for Istanbul), turn off Neon Auth (the app has its own PIN), and set the environment variable prefix to `DATABASE` so the app receives `DATABASE_URL`. The app creates its tables on first run.
 3. **Secrets.** Add `BARBER_PIN` (6+ digits, the PIN you give the barber) and `AUTH_SECRET` (16+ random characters), then redeploy. If the dashboard asks for your authenticator code before a deploy, a push to `main` deploys too.
 4. **The barber's phone.** Open the site, enter the PIN, then Add to Home Screen.
-5. **Daily check.** Add `CRON_SECRET` (random), `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_CHAT_ID`. To test it: `curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-site>/api/health?test=1"`.
+5. **Daily report.** Add `CRON_SECRET` (random), `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_CHAT_ID`, and send `/start` to the bot once. To get a report right away: `curl -H "Authorization: Bearer <CRON_SECRET>" "https://<your-site>/api/health"`. On Neon's free plan, also fix the compute size at 0.25 CU, so the 100 free compute hours a month cover about 400 hours awake.
 6. **WhatsApp.**
    * Create a Meta business portfolio **in the shop's name** (you as an admin), so the number stays the shop's.
    * Create a Meta app with the WhatsApp product and connect the number. To keep the WhatsApp Business app on the same number, onboard it with coexistence through Embedded Signup. Try it on a spare number first.

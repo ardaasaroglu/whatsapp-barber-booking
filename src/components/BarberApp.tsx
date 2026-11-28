@@ -21,7 +21,7 @@ import { COPY, type Copy } from "@/core/copy";
 import { searchBookings, type SearchHit } from "@/core/search";
 import type { AgendaDay, AgendaView } from "@/core/service";
 import type { DaySlot } from "@/core/slots";
-import { addDays, istanbulTime, minutesOf, SLOT_MINUTES, timeOfMinutes, weekdayOf } from "@/core/time";
+import { addDays, istanbulDate, istanbulTime, minutesOf, SLOT_MINUTES, timeOfMinutes, weekdayOf } from "@/core/time";
 import type { Appointment, Locale, Settings } from "@/core/types";
 import { AuthRequiredError, whatsAppLink, type ActionResult, type ScheduleApi } from "@/lib/api-client";
 
@@ -162,7 +162,12 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
 
   // First load, a slow poll while open, a refresh whenever the app comes back to the front.
   useEffect(() => {
-    const first = window.setTimeout(() => void load(), 0);
+    const first = window.setTimeout(() => {
+      // Open on the copy saved earlier today and refresh behind it: no wait while the database wakes up.
+      const cached = offlineCacheKey ? readCache(offlineCacheKey) : null;
+      if (cached && cached.view.today === istanbulDate(new Date())) setView((current) => current ?? cached.view);
+      void load();
+    }, 0);
     const refresh = () => {
       if (document.visibilityState === "visible") void load();
     };
@@ -179,7 +184,7 @@ export function BarberApp({ api, locale, shopName, demo, onAuthRequired, onNotif
       window.removeEventListener("online", refresh);
       unsubscribe?.();
     };
-  }, [api, load]);
+  }, [api, load, offlineCacheKey]);
 
   const scrollToNow = useCallback((smooth: boolean) => {
     const list = listRef.current;

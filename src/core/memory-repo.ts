@@ -1,4 +1,4 @@
-import type { BookResult, CreateResult, Repo } from "./repo";
+import { LOG_KINDS, RETENTION_DAYS, type Activity, type BookResult, type CreateResult, type LogKind, type Repo } from "./repo";
 import { DEFAULT_SETTINGS, type Appointment, type Contact, type NewAppointment, type Settings } from "./types";
 
 const iso = (value: string) => new Date(value).toISOString();
@@ -10,8 +10,10 @@ export class MemoryRepo implements Repo {
   private closures = new Set<string>();
   private appointments: Appointment[] = [];
   private contacts = new Map<string, Contact>();
-  private processed = new Set<string>();
+  private processed = new Map<string, string>();
   private loginFailures: string[] = [];
+  private cancelledAt = new Map<string, string>();
+  private logLines: { at: string; kind: LogKind; detail: string }[] = [];
   private listeners = new Set<() => void>();
   private seq = 0;
 
@@ -97,6 +99,7 @@ export class MemoryRepo implements Repo {
     const found = this.appointments.find((a) => a.id === id && a.status === "CONFIRMED");
     if (!found) return null;
     found.status = "CANCELLED";
+    this.cancelledAt.set(found.id, new Date().toISOString());
     this.changed();
     return copyOf(found);
   }
@@ -121,7 +124,10 @@ export class MemoryRepo implements Repo {
         a.startTime > now &&
         a.startTime !== start,
     );
-    for (const old of replaced) old.status = "CANCELLED";
+    for (const old of replaced) {
+      old.status = "CANCELLED";
+      this.cancelledAt.set(old.id, new Date().toISOString());
+    }
     const appointment = this.insert(input);
     this.changed();
     return { ok: true, appointment: copyOf(appointment), replaced: replaced.map(copyOf) };
@@ -129,7 +135,7 @@ export class MemoryRepo implements Repo {
 
   async markMessageProcessed(messageId: string) {
     if (this.processed.has(messageId)) return false;
-    this.processed.add(messageId);
+    this.processed.set(messageId, new Date().toISOString());
     return true;
   }
 
@@ -158,5 +164,51 @@ export class MemoryRepo implements Repo {
 
   async clearLoginFailures() {
     this.loginFailures = [];
+  }
+
+  async log(kind: LogKind, detail?: string) {
+    this.logLines.push({ at: new Date().toISOString(), kind, detail: detail?.slice(0, 300) ?? "" });
+  }
+
+  async activity(sinceIso: string, monthStartIso: string): Promise<Activity> {
+    const since = iso(sinceIso);
+    const monthStart = iso(monthStartIso);
+    const bookings = this.appointments.filter((a) => a.type === "BOOKING");
+    const recent = this.logLines.filter((l) => l.at > since);
+    const counts = Object.fromEntries(LOG_KINDS.map((k) => [k, recent.filter((l) => l.kind === k).length])) as Record<LogKind, number>;
+    return {
+      bookingsWhatsApp: bookings.filter((a) => a.source === "WHATSAPP" && a.createdAt > since).length,
+      bookingsManual: bookings.filter((a) => a.source === "BARBER" && a.createdAt > since).length,
+      cancellations: bookings.filter((a) => a.status === "CANCELLED" && (this.cancelledAt.get(a.id) ?? "") > since).length,
+      messagesIn: [...this.processed.values()].filter((at) => at > since).length,
+      counts,
+      sentThisMonth: this.logLines.filter((l) => l.kind === "wa_sent" && l.at > monthStart).length,
+      latestProblems: recent
+        .filter((l) => l.kind === "error" || l.kind === "wa_failed")
+        .reverse()
+        .slice(0, 3)
+        .map((l) => ({ ...l })),
+    };
+  }
+
+  async prune(nowIso: string) {
+    const now = new Date(nowIso).getTime();
+    const before = (days: number) => new Date(now - days * 86_400_000).toISOString();
+    let removed = 0;
+    const keep = <T>(items: T[], ok: (item: T) => boolean) => {
+      const kept = items.filter(ok);
+      removed += items.length - kept.length;
+      return kept;
+    };
+    this.logLines = keep(this.logLines, (l) => l.at >= before(RETENTION_DAYS.log));
+    this.loginFailures = keep(this.loginFailures, (at) => at >= before(RETENTION_DAYS.loginFailures));
+    this.appointments = keep(this.appointments, (a) => a.type !== "BLOCKED" || a.startTime >= before(RETENTION_DAYS.pastClosedTime));
+    for (const [id, at] of this.processed) {
+      if (at < before(RETENTION_DAYS.messageIds)) {
+        this.processed.delete(id);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 }

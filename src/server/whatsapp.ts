@@ -139,13 +139,15 @@ export function toGraphBody(reply: BotReply): Json {
   };
 }
 
+export type SendResult = { ok: true } | { ok: false; error: string };
+
 export async function sendReply(
   reply: BotReply,
   settings: { accessToken?: string; phoneNumberId?: string; graphVersion: string },
-): Promise<boolean> {
+): Promise<SendResult> {
   if (!settings.accessToken || !settings.phoneNumberId) {
     console.warn("[whatsapp] WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID missing; reply not sent");
-    return false;
+    return { ok: false, error: "WhatsApp is not configured" };
   }
   const response = await fetch(`https://graph.facebook.com/${settings.graphVersion}/${settings.phoneNumberId}/messages`, {
     method: "POST",
@@ -153,8 +155,16 @@ export async function sendReply(
     body: JSON.stringify(toGraphBody(reply)),
   });
   if (!response.ok) {
-    console.error("[whatsapp] send failed", response.status, await response.text().catch(() => ""));
-    return false;
+    const body = await response.text().catch(() => "");
+    console.error("[whatsapp] send failed", response.status, body);
+    // Meta's error message says what broke (an expired token, a closed 24-hour window...).
+    let reason = "";
+    try {
+      reason = String((JSON.parse(body) as { error?: { message?: unknown } }).error?.message ?? "");
+    } catch {
+      reason = body;
+    }
+    return { ok: false, error: `Meta answered ${response.status}${reason ? `: ${reason}` : ""}`.slice(0, 240) };
   }
-  return true;
+  return { ok: true };
 }

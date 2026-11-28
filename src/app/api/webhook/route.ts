@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { handleEvent } from "@/core/bot";
 import { config, getRepo } from "@/server/config";
+import { errorText, safeLog } from "@/server/log";
 import { parseWebhook, sendReply, verifySignature } from "@/server/whatsapp";
 
 /** Meta's one-time webhook verification handshake. */
@@ -34,10 +35,14 @@ export async function POST(request: NextRequest) {
   for (const event of parseWebhook(payload)) {
     try {
       const result = await handleEvent(repo, event, { locale: config.locale });
-      for (const reply of result.replies) await sendReply(reply, config.whatsapp);
+      for (const reply of result.replies) {
+        const sent = await sendReply(reply, config.whatsapp);
+        await safeLog(sent.ok ? "wa_sent" : "wa_failed", sent.ok ? undefined : sent.error);
+      }
       console.info(`[bot] ${event.kind} ${event.messageId} → ${result.outcome}`);
     } catch (error) {
       console.error(`[bot] ${event.kind} ${event.messageId} failed`, error);
+      await safeLog("error", `webhook ${event.kind}: ${errorText(error)}`);
     }
   }
   return new Response("OK", { status: 200 });

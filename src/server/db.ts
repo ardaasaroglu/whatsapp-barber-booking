@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { SCHEMA_SQL, SCHEMA_STATEMENTS } from "./schema";
+import { SCHEMA_MARKER_TABLE, SCHEMA_SQL, SCHEMA_STATEMENTS } from "./schema";
 
 /** A parameterized query: SQL text with $1, $2 ... placeholders. Returns rows. */
 export type Sql = (text: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
@@ -40,7 +40,7 @@ async function createSql(): Promise<Sql> {
  * One cheap query per cold start once the schema exists. (npm run db:migrate does the same by hand.)
  */
 async function ensureSchema(run: Sql) {
-  const ready = async () => Boolean((await run("SELECT to_regclass('public.login_failures') IS NOT NULL AS ready"))[0]?.ready);
+  const ready = async () => Boolean((await run(`SELECT to_regclass('${SCHEMA_MARKER_TABLE}') IS NOT NULL AS ready`))[0]?.ready);
   if (await ready()) return;
   try {
     for (const statement of SCHEMA_STATEMENTS) await run(statement);

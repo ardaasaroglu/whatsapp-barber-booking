@@ -1,4 +1,4 @@
-import type { BookResult, CreateResult, Repo } from "@/core/repo";
+import { LOG_KINDS, RETENTION_DAYS, type Activity, type BookResult, type CreateResult, type LogKind, type Repo } from "@/core/repo";
 import { DEFAULT_SETTINGS, type Appointment, type Contact, type NewAppointment, type Settings } from "@/core/types";
 import type { Sql } from "./db";
 
@@ -213,5 +213,56 @@ export class PgRepo implements Repo {
 
   async clearLoginFailures() {
     await this.sql("DELETE FROM login_failures");
+  }
+
+  async log(kind: LogKind, detail?: string) {
+    await this.sql("INSERT INTO app_log (kind, detail) VALUES ($1, $2)", [kind, detail?.slice(0, 300) ?? null]);
+  }
+
+  async activity(sinceIso: string, monthStartIso: string): Promise<Activity> {
+    const [totals] = await this.sql(
+      `SELECT
+         (SELECT COUNT(*) FROM appointments WHERE type = 'BOOKING' AND source = 'WHATSAPP' AND created_at > $1::timestamptz)::int AS bookings_whatsapp,
+         (SELECT COUNT(*) FROM appointments WHERE type = 'BOOKING' AND source = 'BARBER' AND created_at > $1::timestamptz)::int AS bookings_manual,
+         (SELECT COUNT(*) FROM appointments WHERE type = 'BOOKING' AND status = 'CANCELLED' AND cancelled_at > $1::timestamptz)::int AS cancellations,
+         (SELECT COUNT(*) FROM wa_processed_messages WHERE processed_at > $1::timestamptz)::int AS messages_in,
+         (SELECT COUNT(*) FROM app_log WHERE kind = 'wa_sent' AND at > $2::timestamptz)::int AS sent_this_month`,
+      [sinceIso, monthStartIso],
+    );
+    const kinds = await this.sql("SELECT kind, COUNT(*)::int AS n FROM app_log WHERE at > $1::timestamptz GROUP BY kind", [sinceIso]);
+    const problems = await this.sql(
+      `SELECT at, kind, detail FROM app_log
+       WHERE kind IN ('error', 'wa_failed') AND at > $1::timestamptz ORDER BY at DESC LIMIT 3`,
+      [sinceIso],
+    );
+    const counts = Object.fromEntries(LOG_KINDS.map((k) => [k, 0])) as Record<LogKind, number>;
+    for (const r of kinds) if (LOG_KINDS.includes(r.kind as LogKind)) counts[r.kind as LogKind] = Number(r.n);
+    return {
+      bookingsWhatsApp: Number(totals?.bookings_whatsapp ?? 0),
+      bookingsManual: Number(totals?.bookings_manual ?? 0),
+      cancellations: Number(totals?.cancellations ?? 0),
+      messagesIn: Number(totals?.messages_in ?? 0),
+      counts,
+      sentThisMonth: Number(totals?.sent_this_month ?? 0),
+      latestProblems: problems.map((r) => ({ at: iso(r.at), kind: r.kind as LogKind, detail: String(r.detail ?? "") })),
+    };
+  }
+
+  async prune(nowIso: string) {
+    const [r] = await this.sql(
+      `WITH old_log AS (
+         DELETE FROM app_log WHERE at < $1::timestamptz - make_interval(days => $2) RETURNING 1
+       ), old_ids AS (
+         DELETE FROM wa_processed_messages WHERE processed_at < $1::timestamptz - make_interval(days => $3) RETURNING 1
+       ), old_failures AS (
+         DELETE FROM login_failures WHERE at < $1::timestamptz - make_interval(days => $4) RETURNING 1
+       ), old_closed AS (
+         DELETE FROM appointments WHERE type = 'BLOCKED' AND start_time < $1::timestamptz - make_interval(days => $5) RETURNING 1
+       )
+       SELECT ((SELECT COUNT(*) FROM old_log) + (SELECT COUNT(*) FROM old_ids)
+             + (SELECT COUNT(*) FROM old_failures) + (SELECT COUNT(*) FROM old_closed))::int AS n`,
+      [nowIso, RETENTION_DAYS.log, RETENTION_DAYS.messageIds, RETENTION_DAYS.loginFailures, RETENTION_DAYS.pastClosedTime],
+    );
+    return Number(r?.n ?? 0);
   }
 }

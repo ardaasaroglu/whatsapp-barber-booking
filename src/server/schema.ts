@@ -57,7 +57,19 @@ CREATE TABLE IF NOT EXISTS login_failures (
   id BIGSERIAL PRIMARY KEY,
   at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS app_log (
+  id BIGSERIAL PRIMARY KEY,
+  at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  kind VARCHAR(20) NOT NULL,
+  detail VARCHAR(300)
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_log_kind_at ON app_log (kind, at);
 `;
+
+/** The newest table: a database without it gets the whole (idempotent) schema on the next cold start. */
+export const SCHEMA_MARKER_TABLE = "public.app_log";
 
 /** One statement per entry, for drivers that run a single statement per call. */
 export const SCHEMA_STATEMENTS = SCHEMA_SQL.split(/;\s*\n/)
